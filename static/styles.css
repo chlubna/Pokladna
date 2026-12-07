@@ -117,6 +117,19 @@ html, body {
   font-size: 16px;
   letter-spacing: -0.01em;
   color: #fff;
+  cursor: pointer;
+}
+
+.cart-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-close-mobile-cart,
+.mobile-cart-bar,
+.mobile-cart-backdrop {
+  display: none;
 }
 
 .brand-badge {
@@ -1619,4 +1632,331 @@ html, body {
   font-size: 14px;
   font-weight: 600;
   color: #1f3b2b;
+}
+
+/* =========================================================================
+   MOBILNÍ NOUZOVÝ REŽIM (body.mobile-ui) – na Redmi Pad SE neaktivní
+   ========================================================================= */
+body.mobile-ui .system-guard-bar {
+  display: none;
+}
+
+body.mobile-ui .topbar {
+  height: auto;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  gap: 6px;
+}
+
+body.mobile-ui .topbar-left {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
+
+body.mobile-ui .brand {
+  font-size: 14px;
+  min-width: 0;
+}
+
+body.mobile-ui #shop-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
+}
+
+body.mobile-ui #printer-badge {
+  display: none;
+}
+
+body.mobile-ui .topbar-right {
+  gap: 6px;
+}
+
+body.mobile-ui .btn-topbar {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+body.mobile-ui .btn-icon-fs {
+  width: 34px;
+  height: 34px;
+}
+
+body.mobile-ui .nav-tabs {
+  order: 3;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 3px;
+  gap: 3px;
+}
+
+body.mobile-ui .nav-tab {
+  padding: 7px 4px;
+  font-size: 12px;
+  text-align: center;
+}
+
+body.mobile-ui .main-area {
+  padding: 8px;
+}
+
+/* Prodej na mobilu: kalkulačka přes celou plochu + spodní lišta košíku */
+body.mobile-ui .pos-layout {
+  position: relative;
+  flex-direction: column;
+  gap: 8px;
+}
+
+body.mobile-ui .pos-calc-panel {
+  flex: 1;
+  gap: 7px;
+  min-height: 0;
+}
+
+body.mobile-ui .calc-display {
+  min-height: 58px;
+  padding: 8px 12px;
+}
+
+body.mobile-ui .calc-kicker {
+  font-size: 10px;
+}
+
+body.mobile-ui .calc-hint {
+  font-size: 11px;
+}
+
+body.mobile-ui .calc-value {
+  font-size: 30px;
+}
+
+body.mobile-ui .category-grid {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+body.mobile-ui .cat-btn {
+  min-height: 58px;
+  padding: 7px 8px;
+  gap: 3px;
+  border-radius: 13px;
+}
+
+body.mobile-ui .cat-btn-name {
+  font-size: 14px;
+}
+
+body.mobile-ui .cat-btn-vat {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+body.mobile-ui .numpad {
+  gap: 6px;
+}
+
+body.mobile-ui .num-btn {
+  font-size: 28px;
+  border-radius: 13px;
+}
+
+body.mobile-ui .num-clear {
+  font-size: 22px;
+}
+
+body.mobile-ui .num-fn {
+  font-size: 22px;
+}
+
+body.mobile-ui .num-op {
+  font-size: 26px;
+}
+
+body.mobile-ui .num-btn small {
+  font-size: 9px;
+}
+
+/* Spodní připnutá lišta košíku */
+body.mobile-ui .mobile-cart-bar {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 6px;
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+
+body.mobile-ui .mobile-cart-summary {
+  background: var(--slate-800);
+  color: #fff;
+  border: 1px solid var(--slate-700);
+  border-radius: 13px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  cursor: pointer;
+  min-height: 54px;
+}
+
+body.mobile-ui .mcs-top {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+body.mobile-ui .mobile-cart-summary strong {
+  font-size: 18px;
+  font-weight: 900;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+body.mobile-ui .mob-pay-btn {
+  border: none;
+  border-radius: 13px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 900;
+  cursor: pointer;
+  min-height: 54px;
+}
+
+body.mobile-ui .mob-pay-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+body.mobile-ui .mob-pay-cash {
+  background: var(--emerald-600);
+  border-bottom: 3px solid var(--emerald-800);
+}
+
+body.mobile-ui .mob-pay-card {
+  background: var(--blue-600);
+  border-bottom: 3px solid var(--blue-800);
+}
+
+/* Vysouvací šuplík účtenky na mobilu */
+body.mobile-ui .mobile-cart-backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.62);
+  z-index: 85;
+}
+
+body.mobile-ui .pos-receipt-panel {
+  display: none;
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  max-height: 82dvh;
+  z-index: 90;
+  border-radius: 20px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.38);
+}
+
+body.mobile-ui .pos-receipt-panel.mobile-open {
+  display: flex;
+}
+
+body.mobile-ui .btn-close-mobile-cart {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #475569;
+  background: var(--slate-700);
+  color: #fff;
+  font-weight: 800;
+  font-size: 13px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+/* Modály a ostatní záložky na mobilu */
+body.mobile-ui .modal {
+  padding: 8px;
+}
+
+body.mobile-ui .modal-body-pad {
+  padding: 12px;
+}
+
+body.mobile-ui .modal-head-emerald,
+body.mobile-ui .modal-head-blue {
+  padding: 11px 14px;
+}
+
+body.mobile-ui .modal-head h3 {
+  font-size: 15px;
+}
+
+body.mobile-ui .cash-summary {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+body.mobile-ui .cash-stat {
+  padding: 7px 8px;
+}
+
+body.mobile-ui .cash-stat strong {
+  font-size: 17px;
+}
+
+body.mobile-ui .cash-modal-body {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+body.mobile-ui .cash-due-info {
+  display: none;
+}
+
+body.mobile-ui .cash-modal-right {
+  order: -1;
+}
+
+body.mobile-ui .btn-cash-confirm-tall {
+  padding: 12px 8px;
+  font-size: 15px;
+}
+
+body.mobile-ui .bill-btn {
+  padding: 9px 4px;
+  min-height: 40px;
+  font-size: 13px;
+}
+
+body.mobile-ui .cnum-btn {
+  padding: 9px 8px;
+  min-height: 42px;
+  font-size: 19px;
+}
+
+body.mobile-ui .summary-strip,
+body.mobile-ui .kpi-grid {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+body.mobile-ui .kpi-card strong {
+  font-size: 18px;
+}
+
+body.mobile-ui .reports-split,
+body.mobile-ui .settings-grid,
+body.mobile-ui .form-grid {
+  grid-template-columns: 1fr;
+}
+
+body.mobile-ui .settings-grid .span2,
+body.mobile-ui .settings-save-bar,
+body.mobile-ui .form-grid .span2 {
+  grid-column: span 1;
 }

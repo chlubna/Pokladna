@@ -30,6 +30,9 @@ const state = {
   idleTimer: null,
   screensaverActive: false,
   namedaysDate: null,
+  // Mobilní režim ("auto" | "mobile" | "tablet")
+  uiModePref: localStorage.getItem("pokladna_ui_mode") || "auto",
+  mobileCartOpen: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -533,6 +536,64 @@ function renderCart() {
   $("#cart-vat-mini").textContent = vatParts.join("  •  ");
 
   $("#cart-total").textContent = `${calc.finalKc.toLocaleString("cs-CZ")} Kč`;
+
+  // Mobilní spodní lišta košíku
+  const mobCount = $("#mob-cart-count");
+  const mobTotal = $("#mob-cart-total");
+  const mobCash = $("#btn-mob-pay-cash");
+  const mobCard = $("#btn-mob-pay-card");
+  if (mobCount) {
+    mobCount.textContent = `${state.cart.length} pol.`;
+    mobTotal.textContent = `${calc.finalKc.toLocaleString("cs-CZ")} Kč`;
+    mobCash.disabled = !hasItems || calc.finalKc <= 0;
+    mobCard.disabled = !hasItems || calc.finalKc <= 0;
+  }
+  if (!hasItems && state.mobileCartOpen) {
+    toggleMobileCartDrawer(false);
+  }
+}
+
+function toggleMobileCartDrawer(open) {
+  state.mobileCartOpen = open;
+  const panel = $(".pos-receipt-panel");
+  const backdrop = $("#mobile-cart-backdrop");
+  if (panel) panel.classList.toggle("mobile-open", open);
+  if (backdrop) backdrop.classList.toggle("hidden", !open);
+}
+
+function applyUiMode() {
+  const pref = state.uiModePref;
+  let isMobile = false;
+  if (pref === "mobile") {
+    isMobile = true;
+  } else if (pref === "tablet") {
+    isMobile = false;
+  } else {
+    isMobile = window.innerWidth < 820 || (window.innerWidth < 960 && window.innerHeight > window.innerWidth);
+  }
+  document.body.classList.toggle("mobile-ui", isMobile);
+  if (!isMobile && state.mobileCartOpen) {
+    toggleMobileCartDrawer(false);
+  }
+}
+
+function cycleUiMode() {
+  const currentlyMobile = document.body.classList.contains("mobile-ui");
+  if (state.uiModePref === "auto") {
+    state.uiModePref = currentlyMobile ? "tablet" : "mobile";
+  } else if (state.uiModePref === "mobile") {
+    state.uiModePref = "tablet";
+  } else {
+    state.uiModePref = "auto";
+  }
+  localStorage.setItem("pokladna_ui_mode", state.uiModePref);
+  applyUiMode();
+  const labels = {
+    mobile: "📱 Mobilní zobrazení (vynuceno)",
+    tablet: "🖥️ Tabletové zobrazení (vynuceno)",
+    auto: "✨ Automatické zobrazení (podle displeje)",
+  };
+  showToast(labels[state.uiModePref]);
 }
 
 /* ==================== PLATBA HOTOVĚ & KARTOU ==================== */
@@ -1193,7 +1254,14 @@ function wireEvents() {
   };
 
   // Platba hotově
-  $("#btn-pay-cash").onclick = openCashModal;
+  $("#btn-pay-cash").onclick = () => {
+    toggleMobileCartDrawer(false);
+    openCashModal();
+  };
+  $("#btn-mob-pay-cash").onclick = () => {
+    toggleMobileCartDrawer(false);
+    openCashModal();
+  };
   $$(".bill-btn[data-bill]").forEach((b) => {
     b.onclick = () => {
       state.cashTenderedStr = b.dataset.bill;
@@ -1228,13 +1296,34 @@ function wireEvents() {
   $("#btn-cash-confirm-noprint").onclick = () => triggerCashConfirm(false);
 
   // Platba kartou
-  $("#btn-pay-card").onclick = () => {
+  const openCardModal = () => {
     if (state.isSubmittingSale || state.cart.length === 0) return;
+    toggleMobileCartDrawer(false);
     setPayButtonsDisabled(false);
     const { finalKc } = computeCartPreview();
     $("#card-due").textContent = `${finalKc.toLocaleString("cs-CZ")} Kč`;
     $("#modal-card").classList.remove("hidden");
   };
+  $("#btn-pay-card").onclick = openCardModal;
+  $("#btn-mob-pay-card").onclick = openCardModal;
+
+  // Mobilní šuplík účtenky + dvojklik na 🌸 záhlaví
+  $("#btn-mobile-open-cart").onclick = () => toggleMobileCartDrawer(!state.mobileCartOpen);
+  $("#btn-close-mobile-cart").onclick = () => toggleMobileCartDrawer(false);
+  $("#mobile-cart-backdrop").onclick = () => toggleMobileCartDrawer(false);
+
+  let lastBrandTap = 0;
+  $("#brand-toggle").addEventListener("click", () => {
+    const now = Date.now();
+    if (now - lastBrandTap < 420) {
+      lastBrandTap = 0;
+      playClickSound(840, 0.04);
+      cycleUiMode();
+    } else {
+      lastBrandTap = now;
+    }
+  });
+  window.addEventListener("resize", applyUiMode);
   $("#btn-card-confirm-print").onclick = () => submitSale("card", null, true);
   $("#btn-card-confirm-noprint").onclick = () => submitSale("card", null, false);
 
@@ -1554,6 +1643,7 @@ async function ensureAppSessionUnlocked() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+  applyUiMode();
   wireEvents();
   updateClock();
   setInterval(updateClock, 15000);

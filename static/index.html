@@ -9,7 +9,7 @@
   <title>Květinářství – Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=21" />
+  <link rel="stylesheet" href="/static/styles.css?v=22" />
 </head>
 <body>
   <div class="app-shell">
@@ -33,7 +33,7 @@
             <line x1="3" y1="21" x2="10" y2="14"></line>
           </svg>
         </button>
-        <div class="brand">
+        <div class="brand" id="brand-toggle" title="Dvojklikem přepnete mobilní / tabletové zobrazení">
           <span class="brand-badge">🌸</span>
           <span id="shop-title">KVĚTINÁŘSTVÍ – POKLADNA</span>
         </div>
@@ -65,7 +65,10 @@
               <h2>Účtenka</h2>
               <span id="cart-count-badge" class="count-badge">0 položek</span>
             </div>
-            <button id="btn-clear-cart" class="pos-btn btn-clear-receipt" disabled>🗑️ Vyprázdnit</button>
+            <div class="cart-header-actions">
+              <button id="btn-clear-cart" class="pos-btn btn-clear-receipt" disabled>🗑️ Vyprázdnit</button>
+              <button id="btn-close-mobile-cart" class="pos-btn btn-close-mobile-cart" type="button">✕ Hotovo</button>
+            </div>
           </div>
 
           <div id="cart-items" class="cart-items">
@@ -148,7 +151,19 @@
             <!-- Řádek 4: 0 přes 3 sloupce (bez 00) -->
             <button class="pos-btn num-btn num-zero" data-key="0">0</button>
           </div>
+
+          <!-- Spodní lišta košíku (pouze v mobilním režimu) -->
+          <div id="mobile-cart-bar" class="mobile-cart-bar">
+            <button id="btn-mobile-open-cart" class="pos-btn mobile-cart-summary" type="button">
+              <span class="mcs-top">🧾 <span id="mob-cart-count">0 pol.</span> ▲</span>
+              <strong id="mob-cart-total">0 Kč</strong>
+            </button>
+            <button id="btn-mob-pay-cash" class="pos-btn mob-pay-btn mob-pay-cash" type="button" disabled>💵 Hotově</button>
+            <button id="btn-mob-pay-card" class="pos-btn mob-pay-btn mob-pay-card" type="button" disabled>💳 Karta</button>
+          </div>
         </div>
+
+        <div id="mobile-cart-backdrop" class="mobile-cart-backdrop hidden"></div>
       </section>
 
       <!-- 2. DOKLADY -->
@@ -592,6 +607,6 @@
     <div class="screensaver-hint">Potažením prstu probudíte pokladnu</div>
   </div>
 
-  <script src="/static/app.js?v=21"></script>
+  <script src="/static/app.js?v=22"></script>
 </body>
 </html>
