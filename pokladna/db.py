@@ -273,9 +273,11 @@ class Database:
         try:
             conn.execute("BEGIN IMMEDIATE;")
             yield conn
-            conn.execute("COMMIT;")
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
         except Exception:
-            conn.execute("ROLLBACK;")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
             raise
         finally:
             conn.close()
@@ -289,8 +291,13 @@ class Database:
             conn.close()
 
     def init_db(self) -> None:
-        with self.transaction() as conn:
+        conn = self.connect()
+        try:
             conn.executescript(SCHEMA_SQL)
+        finally:
+            conn.close()
+
+        with self.transaction() as conn:
             utc_now, _, _ = now_timestamps()
 
             for key, value in DEFAULT_SETTINGS.items():
