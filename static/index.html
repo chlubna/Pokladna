@@ -9,13 +9,27 @@
   <title>Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=2" />
 </head>
 <body>
   <div class="app-shell">
     <!-- Horní lišta -->
     <header class="topbar">
       <div class="topbar-left">
+        <button id="btn-fullscreen" class="btn-icon-fs" title="Celá obrazovka" aria-label="Celá obrazovka">
+          <svg class="icon-fs-enter" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+          <svg class="icon-fs-exit hidden" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 14 10 14 10 20"></polyline>
+            <polyline points="20 10 14 10 14 4"></polyline>
+            <line x1="14" y1="10" x2="21" y2="3"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
         <div class="brand">
           <span class="brand-dot"></span>
           <span id="shop-title">Pokladna</span>
@@ -38,45 +52,9 @@
 
     <!-- Hlavní oblast -->
     <main class="main-area">
-      <!-- 1. PRODEJ (Landscape 2 sloupce) -->
+      <!-- 1. PRODEJ (Landscape 2 sloupce: účtenka vlevo, kalkulačka vpravo) -->
       <section id="view-pos" class="view active pos-layout">
-        <!-- Levý panel: kalkulačka + 4 druhy zboží -->
-        <div class="pos-left">
-          <div class="calc-display" id="calc-display-box">
-            <div class="calc-meta">
-              <span id="calc-mode-hint">Zadejte částku a klepněte na druh zboží</span>
-              <span id="calc-preview-eq" class="calc-preview-eq"></span>
-            </div>
-            <div id="calc-value" class="calc-value">0 Kč</div>
-          </div>
-
-          <div id="category-grid" class="category-grid">
-            <!-- 4 velká tlačítka kategorií -->
-          </div>
-
-          <div class="numpad">
-            <button class="num-btn" data-key="7">7</button>
-            <button class="num-btn" data-key="8">8</button>
-            <button class="num-btn" data-key="9">9</button>
-            <button class="num-btn num-fn" data-key="BACK">⌫</button>
-
-            <button class="num-btn" data-key="4">4</button>
-            <button class="num-btn" data-key="5">5</button>
-            <button class="num-btn" data-key="6">6</button>
-            <button class="num-btn num-op" data-key="MUL">×</button>
-
-            <button class="num-btn" data-key="1">1</button>
-            <button class="num-btn" data-key="2">2</button>
-            <button class="num-btn" data-key="3">3</button>
-            <button class="num-btn num-clear" data-key="CLEAR">C</button>
-
-            <button class="num-btn num-zero" data-key="0">0</button>
-            <button class="num-btn" data-key="00">00</button>
-            <button class="num-btn num-discount" data-key="DISCOUNT">Sleva</button>
-          </div>
-        </div>
-
-        <!-- Pravý panel: účtenka / košík + platba -->
+        <!-- Levý panel: účtenka / košík + platba -->
         <div class="pos-right">
           <div class="cart-header">
             <div class="cart-title-wrap">
@@ -123,6 +101,42 @@
                 <span class="pay-sub">platební terminál</span>
               </button>
             </div>
+          </div>
+        </div>
+
+        <!-- Pravý panel: kalkulačka + 4 druhy zboží -->
+        <div class="pos-left">
+          <div class="calc-display" id="calc-display-box">
+            <div class="calc-meta">
+              <span id="calc-mode-hint">Zadejte částku a klepněte na druh zboží</span>
+              <span id="calc-preview-eq" class="calc-preview-eq"></span>
+            </div>
+            <div id="calc-value" class="calc-value">0 Kč</div>
+          </div>
+
+          <div id="category-grid" class="category-grid">
+            <!-- 4 velká tlačítka kategorií -->
+          </div>
+
+          <div class="numpad">
+            <button class="num-btn" data-key="7">7</button>
+            <button class="num-btn" data-key="8">8</button>
+            <button class="num-btn" data-key="9">9</button>
+            <button class="num-btn num-fn" data-key="BACK">⌫</button>
+
+            <button class="num-btn" data-key="4">4</button>
+            <button class="num-btn" data-key="5">5</button>
+            <button class="num-btn" data-key="6">6</button>
+            <button class="num-btn num-op" data-key="MUL">×</button>
+
+            <button class="num-btn" data-key="1">1</button>
+            <button class="num-btn" data-key="2">2</button>
+            <button class="num-btn" data-key="3">3</button>
+            <button class="num-btn num-clear" data-key="CLEAR">C</button>
+
+            <button class="num-btn num-zero" data-key="0">0</button>
+            <button class="num-btn" data-key="00">00</button>
+            <button class="num-btn num-discount" data-key="DISCOUNT">Sleva</button>
           </div>
         </div>
       </section>
@@ -472,6 +486,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=2"></script>
 </body>
 </html>

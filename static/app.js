@@ -1165,6 +1165,34 @@ function wireEvents() {
   // PIN pad & zavírání modálů
   $$(".pin-btn").forEach((b) => (b.onclick = () => handlePinKey(b.dataset.pkey)));
   $$("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.dataset.close)));
+
+  // Celá obrazovka (levý horní roh)
+  const fsBtn = $("#btn-fullscreen");
+  const syncFullscreenUI = () => {
+    const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    fsBtn.classList.toggle("is-fullscreen", active);
+    fsBtn.title = active ? "Ukončit celou obrazovku" : "Celá obrazovka";
+    fsBtn.querySelector(".icon-fs-enter").classList.toggle("hidden", active);
+    fsBtn.querySelector(".icon-fs-exit").classList.toggle("hidden", !active);
+  };
+  fsBtn.onclick = async () => {
+    try {
+      const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      if (!active) {
+        const el = document.documentElement;
+        if (el.requestFullscreen) await el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      } else {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      }
+    } catch (err) {
+      showToast("Prohlížeč nepovolil přepnutí na celou obrazovku.", { error: true });
+    }
+  };
+  document.addEventListener("fullscreenchange", syncFullscreenUI);
+  document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
+  syncFullscreenUI();
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
