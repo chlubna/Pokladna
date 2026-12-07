@@ -44,4 +44,11 @@ DEFAULT_SETTINGS = {
     "pin_protect_storno": "1",
     "pin_protect_zreport": "0",
     "receipt_prefix": "",
+    "report_email_1": "",
+    "report_email_2": "",
+    "smtp_host": "",
+    "smtp_port": "465",
+    "smtp_user": "",
+    "smtp_password": "",
+    "smtp_from": "",
 }

@@ -9,7 +9,7 @@
   <title>Květinářství – Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/styles.css?v=15" />
 </head>
 <body>
   <div class="app-shell">
@@ -329,6 +329,22 @@
             </div>
           </div>
 
+          <div class="card span2">
+            <h3>E-mailové zasílání měsíčních uzávěrek</h3>
+            <div class="form-grid">
+              <label>E-mail 1 (např. majitel)<input id="set-email-1" type="email" placeholder="majitel@domena.cz" /></label>
+              <label>E-mail 2 (např. účetní)<input id="set-email-2" type="email" placeholder="ucetni@domena.cz" /></label>
+              <label>SMTP server<input id="set-smtp-host" type="text" placeholder="smtp.gmail.com / smtp.seznam.cz" /></label>
+              <label>SMTP port<input id="set-smtp-port" type="number" min="1" max="65535" placeholder="465" /></label>
+              <label>SMTP uživatel (e-mail)<input id="set-smtp-user" type="text" placeholder="odesilatel@gmail.com" /></label>
+              <label>SMTP heslo / heslo aplikace<input id="set-smtp-pass" type="password" placeholder="ponechte prázdné pro zachování" /></label>
+            </div>
+            <div class="btn-row" style="margin-top: 12px; align-items: center;">
+              <button id="btn-test-email" class="pos-btn btn-secondary-sm">Odeslat testovací e-mail</button>
+              <span id="smtp-pass-hint" class="muted-note" style="margin: 0; font-size: 12px;"></span>
+            </div>
+          </div>
+
           <div class="settings-save-bar">
             <button id="btn-save-settings" class="pos-btn btn-primary">Uložit všechna nastavení</button>
           </div>
@@ -491,6 +507,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>

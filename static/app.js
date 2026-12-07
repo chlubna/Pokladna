@@ -757,13 +757,32 @@ async function loadReceipts() {
 
 async function loadReports() {
   const params = new URLSearchParams({ mode: state.reportMode });
-  if (state.reportMode === "custom") {
-    if ($("#rep-date-from").value) params.set("date_from", $("#rep-date-from").value);
-    if ($("#rep-date-to").value) params.set("date_to", $("#rep-date-to").value);
+  const zParams = new URLSearchParams();
+  const now = new Date();
+  const fmt = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+  if (state.reportMode === "today") {
+    zParams.set("date_from", state.today);
+    zParams.set("date_to", state.today);
+  } else if (state.reportMode === "month") {
+    zParams.set("date_from", fmt(new Date(now.getFullYear(), now.getMonth(), 1)));
+    zParams.set("date_to", state.today);
+  } else if (state.reportMode === "custom") {
+    if ($("#rep-date-from").value) {
+      params.set("date_from", $("#rep-date-from").value);
+      zParams.set("date_from", $("#rep-date-from").value);
+    }
+    if ($("#rep-date-to").value) {
+      params.set("date_to", $("#rep-date-to").value);
+      zParams.set("date_to", $("#rep-date-to").value);
+    }
   }
+
+  const zUrl = zParams.toString() ? `/api/reports/z?${zParams.toString()}` : "/api/reports/z";
   const [summary, zList] = await Promise.all([
     api(`/api/reports/summary?${params.toString()}`),
-    api("/api/reports/z"),
+    api(zUrl),
   ]);
 
   $("#rep-kpi-grid").innerHTML = `
@@ -825,31 +844,50 @@ async function loadReports() {
       tr.onclick = async () => {
         const detail = await api(`/api/reports/z/${z.id}`);
         const title = isMonthly ? `Měsíční Z-uzávěrka ${detail.report_no}` : `Denní Z-uzávěrka ${detail.report_no}`;
-        openSimplePreviewModal(title, detail.preview_text, async () => {
-          const rep = await api(`/api/reports/z/${z.id}/reprint`, { method: "POST" });
-          $("#preview-paper").textContent = rep.preview_text;
-          showToast("Kopie Z-uzávěrky vytištěna / připravena");
-        });
+        openSimplePreviewModal(
+          title,
+          detail.preview_text,
+          async () => {
+            const rep = await api(`/api/reports/z/${z.id}/reprint`, { method: "POST" });
+            $("#preview-paper").textContent = rep.preview_text;
+            showToast("Kopie Z-uzávěrky vytištěna / připravena");
+          },
+          async () => {
+            try {
+              const res = await api(`/api/reports/z/${z.id}/email`, { method: "POST" });
+              showToast(`Odesláno na: ${res.recipients.join(", ")}`);
+            } catch (err) {
+              showToast(err.message, { error: true });
+            }
+          }
+        );
       };
       zBody.appendChild(tr);
     }
   }
 }
 
-function openSimplePreviewModal(title, text, onReprint = null) {
+function openSimplePreviewModal(title, text, onReprint = null, onEmail = null) {
   $("#preview-title").textContent = title;
   $("#preview-paper").textContent = text;
   const actions = $("#preview-actions");
   actions.innerHTML = "";
+  if (onEmail) {
+    const be = document.createElement("button");
+    be.className = "pos-btn btn-secondary";
+    be.textContent = "Poslat e-mailem";
+    be.onclick = onEmail;
+    actions.appendChild(be);
+  }
   if (onReprint) {
     const b = document.createElement("button");
-    b.className = "btn-secondary";
+    b.className = "pos-btn btn-secondary";
     b.textContent = "Tisk kopie";
     b.onclick = onReprint;
     actions.appendChild(b);
   }
   const close = document.createElement("button");
-  close.className = "btn-primary";
+  close.className = "pos-btn btn-primary";
   close.textContent = "Zavřít";
   close.onclick = () => closeModal("modal-preview");
   actions.appendChild(close);
@@ -892,6 +930,14 @@ async function loadSettingsForm() {
     $("#set-pin-settings").checked = !!s.pin_protect_settings;
     $("#set-pin-storno").checked = !!s.pin_protect_storno;
     $("#set-pin-zreport").checked = !!s.pin_protect_zreport;
+
+    $("#set-email-1").value = s.report_email_1 || "";
+    $("#set-email-2").value = s.report_email_2 || "";
+    $("#set-smtp-host").value = s.smtp_host || "";
+    $("#set-smtp-port").value = s.smtp_port || 465;
+    $("#set-smtp-user").value = s.smtp_user || "";
+    $("#set-smtp-pass").value = "";
+    $("#smtp-pass-hint").textContent = s.smtp_password_set ? "SMTP heslo je uložené" : "SMTP heslo zatím není nastaveno";
 
     const catWrap = $("#settings-categories");
     catWrap.innerHTML = "";
@@ -959,6 +1005,12 @@ async function saveSettings() {
     pin_protect_settings: $("#set-pin-settings").checked,
     pin_protect_storno: $("#set-pin-storno").checked,
     pin_protect_zreport: $("#set-pin-zreport").checked,
+    report_email_1: $("#set-email-1").value.trim(),
+    report_email_2: $("#set-email-2").value.trim(),
+    smtp_host: $("#set-smtp-host").value.trim(),
+    smtp_port: parseInt($("#set-smtp-port").value || "465", 10),
+    smtp_user: $("#set-smtp-user").value.trim(),
+    smtp_password: $("#set-smtp-pass").value,
     categories,
   };
 
@@ -1183,6 +1235,18 @@ function wireEvents() {
     }
   };
   $("#btn-test-drawer").onclick = () => $("#btn-manual-drawer").click();
+
+  $("#btn-test-email").onclick = async () => {
+    try {
+      const res = await api("/api/email/test", {
+        method: "POST",
+        headers: state.unlockedPin ? { "X-POS-PIN": state.unlockedPin } : {},
+      });
+      showToast(`Testovací e-mail odeslán na: ${res.recipients.join(", ")}`);
+    } catch (err) {
+      showToast(err.message, { error: true });
+    }
+  };
 
   $("#btn-change-pin").onclick = async () => {
     const cur = $("#pin-current").value.trim();

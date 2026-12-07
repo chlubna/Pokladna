@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .config import APP_DIR, LOCAL_TZ
 from .db import Database
+from .mailer import build_receipts_csv_bytes, send_email_smtp
 from .printer import (
     PrinterService,
     fmt_kc,
@@ -80,6 +81,13 @@ class SettingsUpdateIn(BaseModel):
     pin_protect_storno: bool | None = None
     pin_protect_zreport: bool | None = None
     receipt_prefix: str | None = None
+    report_email_1: str | None = None
+    report_email_2: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int | None = Field(None, ge=1, le=65535)
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
     categories: list[CategoryUpdateIn] | None = None
 
 
@@ -372,8 +380,11 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
         return z
 
     @app.get("/api/reports/z")
-    def list_z_reports() -> dict[str, Any]:
-        return {"z_reports": database.list_z_reports()}
+    def list_z_reports(
+        date_from: str | None = Query(None),
+        date_to: str | None = Query(None),
+    ) -> dict[str, Any]:
+        return {"z_reports": database.list_z_reports(date_from=date_from, date_to=date_to)}
 
     @app.get("/api/reports/z/{z_id}")
     def get_z_report(z_id: int) -> dict[str, Any]:
@@ -429,70 +440,73 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
             "error_message": pr.error_message,
         }
 
+    @app.post("/api/reports/z/{z_id}/email")
+    def email_z_report(z_id: int) -> dict[str, Any]:
+        try:
+            z = database.get_z_report(z_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        raw_settings = database.get_all_settings()
+        pub_settings = database.get_public_settings()
+        is_monthly = z.get("report_kind") == "MONTHLY"
+        period_lbl = z.get("period_key") or ""
+        title = "Měsíční Z-uzávěrka" if is_monthly else "Denní Z-uzávěrka"
+        text = format_report_text(
+            title=title,
+            summary=z,
+            shop=pub_settings,
+            report_no=z["report_no"],
+            period_label=period_lbl,
+            width=pub_settings["printer_width"],
+        )
+
+        d_from = z.get("date_from")
+        d_to = z.get("date_to")
+        attachment = None
+        if d_from and d_to:
+            csv_bytes = build_receipts_csv_bytes(database.export_receipts_rows(date_from=d_from, date_to=d_to))
+            attachment = (f"pokladna_trzby_{period_lbl or z['report_no']}.csv", csv_bytes, "csv")
+
+        subject = f"{pub_settings.get('shop_name', 'Pokladna')} – {title} {z['report_no']}"
+        try:
+            recipients = send_email_smtp(raw_settings, subject=subject, body_text=text, attachment=attachment)
+        except Exception as exc:
+            database.log_audit_event("Z_REPORT_EMAIL_ERROR", {"report_no": z["report_no"], "error": str(exc)}, ref_id=z["id"])
+            raise HTTPException(status_code=400, detail=f"Chyba odeslání e-mailu: {exc}") from exc
+
+        database.log_audit_event("Z_REPORT_EMAILED", {"report_no": z["report_no"], "recipients": recipients}, ref_id=z["id"])
+        return {"ok": True, "recipients": recipients}
+
+    @app.post("/api/email/test")
+    def test_email(x_pos_pin: str | None = Header(default=None)) -> dict[str, Any]:
+        require_pin("pin_protect_settings", x_pos_pin)
+        raw_settings = database.get_all_settings()
+        pub_settings = database.get_public_settings()
+        body = (
+            f"Testovací e-mail z pokladny ({pub_settings.get('shop_name', 'Pokladna')}).\n"
+            f"Čas odeslání: {datetime.now(LOCAL_TZ).strftime('%d.%m.%Y %H:%M:%S')}\n\n"
+            "Měsíční uzávěrky včetně CSV přílohy pro účetní budou chodit na tuto adresu automaticky."
+        )
+        try:
+            recipients = send_email_smtp(
+                raw_settings,
+                subject=f"{pub_settings.get('shop_name', 'Pokladna')} – Testovací e-mail",
+                body_text=body,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Chyba odeslání e-mailu: {exc}") from exc
+        database.log_audit_event("EMAIL_TEST_SENT", {"recipients": recipients})
+        return {"ok": True, "recipients": recipients}
+
     @app.get("/api/export/csv")
     def export_csv(
         date_from: str | None = Query(None),
         date_to: str | None = Query(None),
     ) -> Response:
         rows = database.export_receipts_rows(date_from=date_from, date_to=date_to)
-        buf = io.StringIO()
-        writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
-        writer.writerow(
-            [
-                "Číslo dokladu",
-                "Typ",
-                "Datum a čas",
-                "Účetní den",
-                "Způsob platby",
-                "Celkem s DPH (Kč)",
-                "Základ DPH (Kč)",
-                "DPH celkem (Kč)",
-                "Základ 21% (Kč)",
-                "DPH 21% (Kč)",
-                "Celkem 21% (Kč)",
-                "Základ 12% (Kč)",
-                "DPH 12% (Kč)",
-                "Celkem 12% (Kč)",
-                "Celkem 0% (Kč)",
-                "Storno dokladu",
-                "Datum původního dokladu",
-                "Důvod storna",
-            ]
-        )
-
-        def _csv_num(halere: int) -> str:
-            return fmt_kc(halere).replace(" ", "")
-
-        for r in rows:
-            vb = r["vat_by_rate"]
-            v21 = vb.get(21, {"net_halere": 0, "vat_halere": 0, "gross_halere": 0})
-            v12 = vb.get(12, {"net_halere": 0, "vat_halere": 0, "gross_halere": 0})
-            v0 = vb.get(0, {"gross_halere": 0})
-            writer.writerow(
-                [
-                    r["receipt_no"],
-                    "Prodej" if r["doc_type"] == "SALE" else "Storno",
-                    r["created_at_local"],
-                    r["business_date"],
-                    "Hotovost" if r["payment_method"] == "cash" else "Karta",
-                    _csv_num(r["total_halere"]),
-                    _csv_num(r["net_total_halere"]),
-                    _csv_num(r["vat_total_halere"]),
-                    _csv_num(v21["net_halere"]),
-                    _csv_num(v21["vat_halere"]),
-                    _csv_num(v21["gross_halere"]),
-                    _csv_num(v12["net_halere"]),
-                    _csv_num(v12["vat_halere"]),
-                    _csv_num(v12["gross_halere"]),
-                    _csv_num(v0["gross_halere"]),
-                    r.get("storno_of_no") or "",
-                    r.get("storno_of_date") or "",
-                    r.get("storno_reason") or "",
-                ]
-            )
-
+        content = build_receipts_csv_bytes(rows)
         suffix = f"{date_from or 'vse'}_{date_to or 'dnes'}"
-        content = ("\ufeff" + buf.getvalue()).encode("utf-8")
         return Response(
             content=content,
             media_type="text/csv; charset=utf-8",

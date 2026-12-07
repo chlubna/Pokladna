@@ -387,6 +387,13 @@ class Database:
             "pin_protect_storno": s.get("pin_protect_storno", "1") == "1",
             "pin_protect_zreport": s.get("pin_protect_zreport", "0") == "1",
             "receipt_prefix": s.get("receipt_prefix", ""),
+            "report_email_1": s.get("report_email_1", ""),
+            "report_email_2": s.get("report_email_2", ""),
+            "smtp_host": s.get("smtp_host", ""),
+            "smtp_port": int(s.get("smtp_port", "465") or 465),
+            "smtp_user": s.get("smtp_user", ""),
+            "smtp_from": s.get("smtp_from", ""),
+            "smtp_password_set": bool(s.get("smtp_password", "")),
         }
 
     def verify_pin(self, pin: str) -> bool:
@@ -441,11 +448,21 @@ class Database:
             "pin_protect_storno",
             "pin_protect_zreport",
             "receipt_prefix",
+            "report_email_1",
+            "report_email_2",
+            "smtp_host",
+            "smtp_port",
+            "smtp_user",
+            "smtp_password",
+            "smtp_from",
         }
         utc_now, _, _ = now_timestamps()
         with self.transaction() as conn:
             for key, raw_val in settings_patch.items():
                 if key not in allowed_keys:
+                    continue
+                if key == "smtp_password" and str(raw_val).strip() == "":
+                    # Prázdné pole hesla zachová stávající uložené heslo
                     continue
                 if isinstance(raw_val, bool):
                     val = "1" if raw_val else "0"
@@ -1344,9 +1361,34 @@ class Database:
             d.update(extra)
             return d
 
-    def list_z_reports(self, limit: int = 100) -> list[dict[str, Any]]:
+    def list_z_reports(
+        self,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if date_from:
+            # Porovnáme buď period_key (YYYY-MM-DD / YYYY-MM) nebo datum vytvoření
+            clauses.append(
+                "(COALESCE(period_key, substr(created_at_local, 1, 10)) >= ? "
+                "OR (report_kind = 'MONTHLY' AND period_key = substr(?, 1, 7)))"
+            )
+            params.extend([date_from, date_from])
+        if date_to:
+            clauses.append(
+                "(substr(COALESCE(period_key, substr(created_at_local, 1, 10)), 1, 10) <= ? "
+                "OR (report_kind = 'MONTHLY' AND period_key <= substr(?, 1, 7)))"
+            )
+            params.extend([date_to, date_to])
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
         with self.read() as conn:
-            rows = conn.execute("SELECT * FROM z_reports ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            rows = conn.execute(
+                f"SELECT * FROM z_reports {where_sql} ORDER BY id DESC LIMIT ?",
+                params,
+            ).fetchall()
             out = []
             for r in rows:
                 d = dict(r)
