@@ -531,8 +531,10 @@ function renderCart() {
 /* ==================== PLATBA HOTOVĚ & KARTOU ==================== */
 
 function setPayButtonsDisabled(disabled) {
-  $("#btn-cash-confirm").disabled = disabled;
-  $("#btn-card-confirm").disabled = disabled;
+  $("#btn-cash-confirm-print").disabled = disabled;
+  $("#btn-cash-confirm-noprint").disabled = disabled;
+  $("#btn-card-confirm-print").disabled = disabled;
+  $("#btn-card-confirm-noprint").disabled = disabled;
 }
 
 function openCashModal() {
@@ -558,10 +560,12 @@ function renderCashModal() {
       : change >= 0
       ? `${change.toLocaleString("cs-CZ")} Kč`
       : `chybí ${Math.abs(change).toLocaleString("cs-CZ")} Kč`;
-  $("#btn-cash-confirm").disabled = state.isSubmittingSale || (tendered > 0 && tendered < finalKc);
+  const blockConfirm = state.isSubmittingSale || (tendered > 0 && tendered < finalKc);
+  $("#btn-cash-confirm-print").disabled = blockConfirm;
+  $("#btn-cash-confirm-noprint").disabled = blockConfirm;
 }
 
-async function submitSale(paymentMethod, cashTenderedKc = null) {
+async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = true) {
   if (state.isSubmittingSale || state.cart.length === 0) return;
   state.isSubmittingSale = true;
   setPayButtonsDisabled(true);
@@ -581,6 +585,7 @@ async function submitSale(paymentMethod, cashTenderedKc = null) {
     payment_method: paymentMethod,
     cash_tendered_kc: cashTenderedKc,
     client_request_id: state.cartRequestId,
+    print_receipt: printReceipt,
   };
 
   const salePromise = (async () => {
@@ -1169,11 +1174,13 @@ function wireEvents() {
       renderCashModal();
     };
   });
-  $("#btn-cash-confirm").onclick = () => {
+  const triggerCashConfirm = (withPrint) => {
     const { finalKc } = computeCartPreview();
     const tendered = parseInt(state.cashTenderedStr || "0", 10);
-    submitSale("cash", tendered > 0 ? tendered : finalKc);
+    submitSale("cash", tendered > 0 ? tendered : finalKc, withPrint);
   };
+  $("#btn-cash-confirm-print").onclick = () => triggerCashConfirm(true);
+  $("#btn-cash-confirm-noprint").onclick = () => triggerCashConfirm(false);
 
   // Platba kartou
   $("#btn-pay-card").onclick = () => {
@@ -1183,7 +1190,8 @@ function wireEvents() {
     $("#card-due").textContent = `${finalKc.toLocaleString("cs-CZ")} Kč`;
     $("#modal-card").classList.remove("hidden");
   };
-  $("#btn-card-confirm").onclick = () => submitSale("card", null);
+  $("#btn-card-confirm-print").onclick = () => submitSale("card", null, true);
+  $("#btn-card-confirm-noprint").onclick = () => submitSale("card", null, false);
 
   // Ruční zamknutí pokladny (při zapnutém PIN pro vstup)
   const lockBtn = $("#btn-lock-app");
@@ -1362,16 +1370,59 @@ function wireEvents() {
   $$(".pin-btn").forEach((b) => (b.onclick = () => handlePinKey(b.dataset.pkey)));
   $$("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.dataset.close)));
 
-  // Spořič obrazovky: ruční spuštění klepnutím na hodiny, probuzení klepnutím kamkoli
+  // Spořič obrazovky: ruční spuštění klepnutím na hodiny, probuzení lehkým potažením prstu (bez propadlého kliku)
   $("#live-clock").onclick = () => showScreensaver();
   const ssEl = $("#screensaver");
-  const wakeHandler = (e) => {
-    if (!state.screensaverActive) return;
-    e.preventDefault();
-    e.stopPropagation();
-    hideScreensaver();
-  };
-  ssEl.addEventListener("pointerdown", wakeHandler, { passive: false });
+  let swipeStart = null;
+  let blockClicksUntil = 0;
+
+  ssEl.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!state.screensaverActive) return;
+      swipeStart = { x: e.clientX, y: e.clientY };
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    { passive: false }
+  );
+  ssEl.addEventListener(
+    "pointermove",
+    (e) => {
+      if (!state.screensaverActive || !swipeStart) return;
+      const dist = Math.hypot(e.clientX - swipeStart.x, e.clientY - swipeStart.y);
+      if (dist >= 24) {
+        swipeStart = null;
+        blockClicksUntil = Date.now() + 450;
+        e.preventDefault();
+        e.stopPropagation();
+        hideScreensaver();
+      }
+    },
+    { passive: false }
+  );
+  ssEl.addEventListener("pointerup", () => {
+    swipeStart = null;
+  });
+  ssEl.addEventListener(
+    "click",
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true
+  );
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (Date.now() < blockClicksUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
+
   ["pointerdown", "keydown", "touchstart"].forEach((evt) => {
     document.addEventListener(
       evt,

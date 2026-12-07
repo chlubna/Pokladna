@@ -44,6 +44,7 @@ class CreateReceiptIn(BaseModel):
     cash_tendered_kc: int | None = Field(None, ge=0)
     terminal_ref: str | None = None
     client_request_id: str | None = Field(None, max_length=64)
+    print_receipt: bool = True
 
 
 class StornoIn(BaseModel):
@@ -198,22 +199,31 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
 
         if created:
             open_drawer = receipt["payment_method"] == "cash"
-            pr = printer_svc.print_text(preview, settings, open_drawer=open_drawer)
-            database.log_print(
-                doc_kind="RECEIPT",
-                ref_id=receipt["id"],
-                is_copy=False,
-                driver=pr.driver,
-                status=pr.status,
-                preview_text=preview,
-                error_message=pr.error_message,
-            )
-            receipt["print_result"] = {
-                "driver": pr.driver,
-                "status": pr.status,
-                "drawer_opened": pr.drawer_opened,
-                "error_message": pr.error_message,
-            }
+            if body.print_receipt:
+                pr = printer_svc.print_text(preview, settings, open_drawer=open_drawer)
+                database.log_print(
+                    doc_kind="RECEIPT",
+                    ref_id=receipt["id"],
+                    is_copy=False,
+                    driver=pr.driver,
+                    status=pr.status,
+                    preview_text=preview,
+                    error_message=pr.error_message,
+                )
+                receipt["print_result"] = {
+                    "driver": pr.driver,
+                    "status": pr.status,
+                    "drawer_opened": pr.drawer_opened,
+                    "error_message": pr.error_message,
+                }
+            else:
+                drawer_res = printer_svc.open_drawer(settings) if open_drawer else None
+                receipt["print_result"] = {
+                    "driver": drawer_res.driver if drawer_res else settings.get("printer_mode", "mock"),
+                    "status": drawer_res.status if (drawer_res and drawer_res.status == "error") else "skipped",
+                    "drawer_opened": bool(drawer_res and drawer_res.drawer_opened),
+                    "error_message": drawer_res.error_message if drawer_res else None,
+                }
         else:
             receipt["duplicate_ignored"] = True
             receipt["print_result"] = {

@@ -1306,14 +1306,25 @@ html, body {
   cursor: pointer;
 }
 
+.pay-split-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  flex: 1.65;
+}
+
+.btn-svg-icon {
+  margin-bottom: 6px;
+  flex-shrink: 0;
+}
+
 .btn-cash-confirm-tall {
   width: 100%;
-  flex: 1.65;
-  padding: 18px 16px;
-  font-size: 20px;
+  padding: 16px 10px;
+  font-size: 17px;
   font-weight: 900;
   border-radius: 15px;
-  line-height: 1.3;
+  line-height: 1.25;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1321,11 +1332,25 @@ html, body {
 }
 
 .btn-cash-confirm-tall small {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   opacity: 0.9;
   text-transform: uppercase;
   margin-top: 4px;
+}
+
+.btn-noprint-cash {
+  background: #334155;
+  color: #fff;
+  border: none;
+  border-bottom: 4px solid #0f172a;
+  cursor: pointer;
+}
+
+.btn-noprint-cash:disabled,
+.btn-noprint-card:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* Card modal */
@@ -1359,30 +1384,40 @@ html, body {
 
 .card-pay-actions {
   display: grid;
-  grid-template-columns: 0.85fr 1.65fr;
+  grid-template-columns: 1fr 1fr;
   gap: 12px;
   margin-top: 14px;
 }
 
-.btn-card-cancel {
-  min-height: 92px;
-  font-size: 18px;
-  border-radius: 15px;
+.btn-card-cancel-wide {
+  width: 100%;
+  margin-top: 10px;
+  padding: 13px;
+  font-size: 16px;
+  border-radius: 13px;
 }
 
 .btn-card-confirm-tall {
   background: var(--blue-600);
   border-bottom: 4px solid var(--blue-800);
-  min-height: 92px;
-  padding: 18px 16px;
-  font-size: 19px;
+  min-height: 108px;
+  padding: 16px 12px;
+  font-size: 18px;
   font-weight: 900;
   border-radius: 15px;
-  line-height: 1.3;
+  line-height: 1.25;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+}
+
+.btn-noprint-card {
+  background: #334155;
+  color: #fff;
+  border: none;
+  border-bottom: 4px solid #0f172a;
+  cursor: pointer;
 }
 
 .btn-card-confirm-tall small {

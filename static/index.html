@@ -9,7 +9,7 @@
   <title>Květinářství – Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=18" />
+  <link rel="stylesheet" href="/static/styles.css?v=19" />
 </head>
 <body>
   <div class="app-shell">
@@ -433,10 +433,27 @@
               <span>K úhradě</span>
               <strong id="cash-due-big">0 Kč</strong>
             </div>
-            <button id="btn-cash-confirm" class="pos-btn btn-primary btn-cash-confirm-tall">
-              ✓ DOKONČIT HOTOVĚ
-              <small>tisk + otevřít šuplík</small>
-            </button>
+            <div class="pay-split-actions">
+              <button id="btn-cash-confirm-print" class="pos-btn btn-primary btn-cash-confirm-tall">
+                <svg class="btn-svg-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                  <rect x="6" y="14" width="12" height="8"></rect>
+                </svg>
+                <span>S TISKEM</span>
+                <small>účtenka + šuplík</small>
+              </button>
+              <button id="btn-cash-confirm-noprint" class="pos-btn btn-noprint-cash btn-cash-confirm-tall">
+                <svg class="btn-svg-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                  <rect x="6" y="14" width="12" height="8"></rect>
+                  <line x1="2" y1="2" x2="22" y2="22" stroke-width="2.6"></line>
+                </svg>
+                <span>BEZ TISKU</span>
+                <small>jen šuplík</small>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -456,13 +473,28 @@
           <strong id="card-due">0 Kč</strong>
         </div>
         <p class="muted-note">Zadejte částku na platebním terminálu a po schválení platbu potvrďte.</p>
-        <div class="card-pay-actions">
-          <button class="pos-btn btn-secondary btn-card-cancel" data-close="modal-card">Zrušit</button>
-          <button id="btn-card-confirm" class="pos-btn btn-primary btn-card-confirm-tall">
-            ✓ POTVRDIT PLATBU KARTOU
-            <small>uložit + vytisknout účtenku</small>
+        <div class="card-pay-actions card-pay-actions-3">
+          <button id="btn-card-confirm-print" class="pos-btn btn-primary btn-card-confirm-tall">
+            <svg class="btn-svg-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+            </svg>
+            <span>S TISKEM</span>
+            <small>uložit + účtenka</small>
+          </button>
+          <button id="btn-card-confirm-noprint" class="pos-btn btn-noprint-card btn-card-confirm-tall">
+            <svg class="btn-svg-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+              <line x1="2" y1="2" x2="22" y2="22" stroke-width="2.6"></line>
+            </svg>
+            <span>BEZ TISKU</span>
+            <small>jen uložit</small>
           </button>
         </div>
+        <button class="pos-btn btn-secondary btn-card-cancel-wide" data-close="modal-card">Zrušit</button>
       </div>
     </div>
   </div>
@@ -537,9 +569,9 @@
         <div>Zítra má svátek: <strong id="ss-nameday-tomorrow">–</strong></div>
       </div>
     </div>
-    <div class="screensaver-hint">Klepnutím kamkoli probudíte pokladnu</div>
+    <div class="screensaver-hint">Potažením prstu probudíte pokladnu</div>
   </div>
 
-  <script src="/static/app.js?v=18"></script>
+  <script src="/static/app.js?v=19"></script>
 </body>
 </html>
