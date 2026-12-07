@@ -21,10 +21,10 @@ DEFAULT_PIN = "1234"
 BACKUP_RETENTION_DAYS = int(os.environ.get("POKLADNA_BACKUP_RETENTION_DAYS", "90"))
 
 DEFAULT_CATEGORIES = [
-    {"id": 1, "name": "Řezané květiny", "vat_rate": 21, "color": "#1F5C43", "sort_order": 1},
-    {"id": 2, "name": "Pokojové rostliny", "vat_rate": 12, "color": "#2E7D32", "sort_order": 2},
-    {"id": 3, "name": "Dekorace a vazby", "vat_rate": 21, "color": "#8C4A32", "sort_order": 3},
-    {"id": 4, "name": "Ostatní zboží", "vat_rate": 21, "color": "#4A5568", "sort_order": 4},
+    {"id": 1, "name": "Řezané květiny", "vat_rate": 21, "color": "#10b981", "sort_order": 1},
+    {"id": 2, "name": "Pokojové rostliny", "vat_rate": 12, "color": "#14b8a6", "sort_order": 2},
+    {"id": 3, "name": "Dekorace a vazby", "vat_rate": 21, "color": "#f59e0b", "sort_order": 3},
+    {"id": 4, "name": "Ostatní zboží", "vat_rate": 21, "color": "#6366f1", "sort_order": 4},
 ]
 
 DEFAULT_SETTINGS = {

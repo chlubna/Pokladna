@@ -233,6 +233,26 @@ function hexToRgb(hex) {
   return { r: parseInt(m[1], 16), g: parseInt(m[2], 16), b: parseInt(m[3], 16) };
 }
 
+const POC_THEMES = {
+  "#10b981": { bg: "#ecfdf5", border: "#10b981", text: "#022c22", badgeBg: "#a7f3d0", badgeText: "#064e3b" },
+  "#14b8a6": { bg: "#f0fdfa", border: "#14b8a6", text: "#042f2e", badgeBg: "#99f6e4", badgeText: "#134e4a" },
+  "#f59e0b": { bg: "#fffbeb", border: "#f59e0b", text: "#451a03", badgeBg: "#fde68a", badgeText: "#78350f" },
+  "#6366f1": { bg: "#eef2ff", border: "#6366f1", text: "#1e1b4b", badgeBg: "#c7d2fe", badgeText: "#312e81" },
+};
+
+function getCategoryTheme(hex) {
+  const norm = (hex || "").trim().toLowerCase();
+  if (POC_THEMES[norm]) return POC_THEMES[norm];
+  const { r, g, b } = hexToRgb(norm);
+  return {
+    bg: `rgba(${r}, ${g}, ${b}, 0.10)`,
+    border: `rgb(${r}, ${g}, ${b})`,
+    text: "#0f172a",
+    badgeBg: `rgba(${r}, ${g}, ${b}, 0.24)`,
+    badgeText: `rgb(${Math.round(r * 0.45)}, ${Math.round(g * 0.45)}, ${Math.round(b * 0.45)})`,
+  };
+}
+
 function renderCategories() {
   const grid = $("#category-grid");
   grid.innerHTML = "";
@@ -240,16 +260,16 @@ function renderCategories() {
   state.categories.forEach((cat, idx) => {
     const btn = document.createElement("button");
     btn.className = "pos-btn cat-btn";
-    const { r, g, b } = hexToRgb(cat.color || "#059669");
-    btn.style.backgroundColor = `rgba(${r}, ${g}, ${b}, 0.10)`;
-    btn.style.borderColor = `rgb(${r}, ${g}, ${b})`;
-    btn.style.color = "#0f172a";
+    const t = getCategoryTheme(cat.color);
+    btn.style.backgroundColor = t.bg;
+    btn.style.borderColor = t.border;
+    btn.style.color = t.text;
 
     const hasEmoji = /^[\p{Emoji}]/u.test(cat.name);
     const label = hasEmoji ? cat.name : `${defaultIcons[idx] || "🏷️"} ${cat.name}`;
     btn.innerHTML = `
       <span class="cat-btn-name">${escapeHtml(label)}</span>
-      <span class="cat-btn-vat" style="background:rgba(${r},${g},${b},0.18);color:rgb(${Math.round(r*0.55)},${Math.round(g*0.55)},${Math.round(b*0.55)});">${cat.vat_rate} % DPH</span>
+      <span class="cat-btn-vat" style="background:${t.badgeBg};color:${t.badgeText};">${cat.vat_rate} % DPH</span>
     `;
     btn.onclick = () => addEntryToCart(cat);
     grid.appendChild(btn);
@@ -384,6 +404,8 @@ function renderCart() {
     list.innerHTML = "";
     state.cart.forEach((item, idx) => {
       const lt = calc.lineTotals[idx];
+      const catObj = state.categories.find((c) => c.id === item.category_id);
+      const t = getCategoryTheme(catObj?.color);
       const row = document.createElement("div");
       row.className = "cart-item";
       row.innerHTML = `
@@ -391,7 +413,7 @@ function renderCart() {
           <div class="cart-item-title">
             <span class="cart-item-idx">#${idx + 1}</span>
             <span>${escapeHtml(item.category_name)}</span>
-            <span class="vat-tag">${item.vat_rate}%</span>
+            <span class="vat-tag" style="background:${t.badgeBg};color:${t.badgeText};border-color:${t.border};">${item.vat_rate}%</span>
           </div>
           <div class="cart-item-sub">
             ${item.quantity} ks × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč • DPH ${item.vat_rate} %
@@ -1143,20 +1165,33 @@ function wireEvents() {
     fsBtn.querySelector(".icon-fs-exit").classList.toggle("hidden", !active);
   };
   fsBtn.onclick = async () => {
-    try {
-      const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
-      if (!active) {
+    playClickSound(720);
+    const isFully = /Fully/i.test(navigator.userAgent) || typeof window.fully !== "undefined";
+    if (isFully) {
+      window.location.reload();
+      return;
+    }
+    const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    if (!active) {
+      try {
         const el = document.documentElement;
-        if (el.requestFullscreen) await el.requestFullscreen();
-        else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-      } else {
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+          return;
+        }
+        if (el.webkitRequestFullscreen) {
+          el.webkitRequestFullscreen();
+          return;
+        }
+      } catch (_) {}
+      window.location.reload();
+    } else {
+      try {
         if (document.exitFullscreen) await document.exitFullscreen();
         else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-      }
-    } catch (_) {
-      // Ve Fully Kiosk Browseru je fullscreen řešen nativně, ignorujeme případnou chybu API
+      } catch (_) {}
+      window.location.reload();
     }
-    window.location.reload();
   };
   document.addEventListener("fullscreenchange", syncFullscreenUI);
   document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
