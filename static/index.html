@@ -9,7 +9,7 @@
   <title>Květinářství – Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=15" />
+  <link rel="stylesheet" href="/static/styles.css?v=16" />
 </head>
 <body>
   <div class="app-shell">
@@ -240,7 +240,14 @@
           </div>
 
           <div class="card">
-            <h3>Historie denních a měsíčních Z-uzávěrek</h3>
+            <div class="z-card-head">
+              <h3>Historie Z-uzávěrek</h3>
+              <div class="z-kind-tabs">
+                <button class="z-kind-btn active" data-zkind="ALL">Vše</button>
+                <button class="z-kind-btn" data-zkind="DAILY">Denní</button>
+                <button class="z-kind-btn" data-zkind="MONTHLY">Měsíční</button>
+              </div>
+            </div>
             <p class="muted-note" style="margin-bottom: 10px;">Automatická denní uzávěrka probíhá každou půlnoc a měsíční vždy na konci měsíce.</p>
             <div class="z-list-wrap">
               <table class="data-table compact">
@@ -507,6 +514,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=15"></script>
+  <script src="/static/app.js?v=16"></script>
 </body>
 </html>

@@ -22,6 +22,8 @@ const state = {
   pinBuffer: "",
   // Reporty
   reportMode: "open_shift",
+  zKindFilter: "ALL",
+  zReportsCache: [],
   stornoReceiptId: null,
 };
 
@@ -757,32 +759,14 @@ async function loadReceipts() {
 
 async function loadReports() {
   const params = new URLSearchParams({ mode: state.reportMode });
-  const zParams = new URLSearchParams();
-  const now = new Date();
-  const fmt = (d) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-  if (state.reportMode === "today") {
-    zParams.set("date_from", state.today);
-    zParams.set("date_to", state.today);
-  } else if (state.reportMode === "month") {
-    zParams.set("date_from", fmt(new Date(now.getFullYear(), now.getMonth(), 1)));
-    zParams.set("date_to", state.today);
-  } else if (state.reportMode === "custom") {
-    if ($("#rep-date-from").value) {
-      params.set("date_from", $("#rep-date-from").value);
-      zParams.set("date_from", $("#rep-date-from").value);
-    }
-    if ($("#rep-date-to").value) {
-      params.set("date_to", $("#rep-date-to").value);
-      zParams.set("date_to", $("#rep-date-to").value);
-    }
+  if (state.reportMode === "custom") {
+    if ($("#rep-date-from").value) params.set("date_from", $("#rep-date-from").value);
+    if ($("#rep-date-to").value) params.set("date_to", $("#rep-date-to").value);
   }
 
-  const zUrl = zParams.toString() ? `/api/reports/z?${zParams.toString()}` : "/api/reports/z";
   const [summary, zList] = await Promise.all([
     api(`/api/reports/summary?${params.toString()}`),
-    api(zUrl),
+    api("/api/reports/z"),
   ]);
 
   $("#rep-kpi-grid").innerHTML = `
@@ -822,12 +806,23 @@ async function loadReports() {
         .join("")
     : `<tr><td colspan="4" style="text-align:center;color:var(--muted);">Zatím bez položek</td></tr>`;
 
+  state.zReportsCache = zList.z_reports || [];
+  renderZReportsTable();
+}
+
+function renderZReportsTable() {
   const zBody = $("#z-reports-tbody");
   zBody.innerHTML = "";
-  if (!zList.z_reports.length) {
-    zBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);">Zatím žádná Z-uzávěrka</td></tr>`;
+  const filtered = state.zReportsCache.filter((z) => {
+    const kind = z.report_kind || "DAILY";
+    if (state.zKindFilter === "ALL") return true;
+    return kind === state.zKindFilter;
+  });
+
+  if (!filtered.length) {
+    zBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);">Žádná Z-uzávěrka v této kategorii</td></tr>`;
   } else {
-    for (const z of zList.z_reports) {
+    for (const z of filtered) {
       const tr = document.createElement("tr");
       const isMonthly = z.report_kind === "MONTHLY";
       const kindBadge = isMonthly
@@ -1171,6 +1166,14 @@ function wireEvents() {
     };
   });
   $("#btn-rep-apply").onclick = loadReports;
+
+  $$(".z-kind-btn").forEach((b) => {
+    b.onclick = () => {
+      state.zKindFilter = b.dataset.zkind;
+      $$(".z-kind-btn").forEach((x) => x.classList.toggle("active", x === b));
+      renderZReportsTable();
+    };
+  });
 
   $("#btn-print-x").onclick = async () => {
     const params = new URLSearchParams({ mode: state.reportMode });

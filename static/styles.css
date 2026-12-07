@@ -836,6 +836,42 @@ html, body {
   font-weight: 800;
 }
 
+.z-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.z-card-head h3 {
+  margin: 0;
+}
+
+.z-kind-tabs {
+  display: inline-flex;
+  background: var(--surface-soft);
+  padding: 3px;
+  border-radius: 10px;
+  gap: 3px;
+}
+
+.z-kind-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.z-kind-btn.active {
+  background: var(--slate-800);
+  color: #fff;
+}
+
 /* Nastavení */
 .locked-card {
   margin: auto;
