@@ -473,31 +473,33 @@ class Database:
 
     def _next_receipt_no(self, conn: sqlite3.Connection, business_date: str, prefix: str) -> str:
         year = business_date[:4]
-        full_prefix = f"{prefix}{year}-" if prefix else f"{year}-"
+        month = business_date[5:7]
+        year_like = f"{prefix}{year}%" if prefix else f"{year}%"
         row = conn.execute(
             """
             SELECT receipt_no FROM receipts
             WHERE receipt_no LIKE ?
             ORDER BY id DESC LIMIT 1
             """,
-            (f"{full_prefix}%",),
+            (year_like,),
         ).fetchone()
         if not row:
             seq = 1
         else:
             tail = row["receipt_no"].split("-")[-1]
             seq = int(tail) + 1
+        full_prefix = f"{prefix}{year}{month}-" if prefix else f"{year}{month}-"
         return f"{full_prefix}{seq:06d}"
 
     def _next_z_report_no(self, conn: sqlite3.Connection, business_date: str) -> str:
         year = business_date[:4]
-        prefix = f"Z-{year}-"
+        month = business_date[5:7]
         row = conn.execute(
             "SELECT report_no FROM z_reports WHERE report_no LIKE ? ORDER BY id DESC LIMIT 1",
-            (f"{prefix}%",),
+            (f"Z-{year}%",),
         ).fetchone()
         seq = 1 if not row else int(row["report_no"].split("-")[-1]) + 1
-        return f"{prefix}{seq:04d}"
+        return f"Z-{year}{month}-{seq:04d}"
 
     def create_sale_receipt(
         self,

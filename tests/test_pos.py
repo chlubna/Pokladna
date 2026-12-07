@@ -90,6 +90,8 @@ def test_full_sale_storno_immutability_and_reports(client):
     )
     assert res.status_code == 200
     r1 = res.json()
+    assert len(r1["receipt_no"].split("-")[0]) == 6  # YYYYMM
+    assert r1["receipt_no"].endswith("-000001")
     assert r1["total_halere"] == 43000
     assert r1["cash_change_halere"] == 7000
     assert r1["print_result"]["drawer_opened"] is True
