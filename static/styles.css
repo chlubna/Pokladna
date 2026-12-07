@@ -1545,17 +1545,32 @@ html, body {
   line-height: 1;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-  color: #86efac;
-  text-shadow: 0 0 36px rgba(134, 239, 172, 0.22);
+  color: #34b86a;
+  text-shadow: 0 0 28px rgba(52, 184, 106, 0.2);
 }
 
 .screensaver-date {
   margin-top: 18px;
   font-size: clamp(26px, 4vw, 48px);
   font-weight: 600;
-  color: #bbf7d0;
-  opacity: 0.9;
+  color: #2ea35e;
+  opacity: 0.92;
   letter-spacing: 0.01em;
+}
+
+.screensaver-namedays {
+  margin-top: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: clamp(20px, 2.8vw, 32px);
+  font-weight: 500;
+  color: #25854c;
+}
+
+.screensaver-namedays strong {
+  color: #34b86a;
+  font-weight: 800;
 }
 
 .screensaver-hint {
@@ -1563,5 +1578,5 @@ html, body {
   bottom: 24px;
   font-size: 14px;
   font-weight: 600;
-  color: #2f4f3c;
+  color: #1f3b2b;
 }

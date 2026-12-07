@@ -28,6 +28,7 @@ const state = {
   // Spořič obrazovky
   idleTimer: null,
   screensaverActive: false,
+  namedaysDate: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -222,9 +223,25 @@ function updateClock() {
   }
 }
 
+async function loadNamedays() {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  if (state.namedaysDate === todayIso) return;
+  try {
+    const data = await api("/api/namedays");
+    const box = $("#screensaver-namedays");
+    if (data.today || data.tomorrow) {
+      $("#ss-nameday-today").textContent = data.today || "–";
+      $("#ss-nameday-tomorrow").textContent = data.tomorrow || "–";
+      box.classList.remove("hidden");
+      state.namedaysDate = data.date || todayIso;
+    }
+  } catch (_) {}
+}
+
 function showScreensaver() {
   if (state.screensaverActive) return;
   updateClock();
+  loadNamedays();
   state.screensaverActive = true;
   $("#screensaver").classList.remove("hidden");
 }
@@ -277,6 +294,7 @@ async function bootstrap() {
   renderCalc();
   renderCart();
   resetIdleTimer();
+  loadNamedays();
 
   // Předvyplnit datum filtrů
   if (!$("#rec-date-from").value) {

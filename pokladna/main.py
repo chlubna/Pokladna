@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import datetime
+import json
+import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -115,6 +117,39 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
     @app.get("/manifest.json", include_in_schema=False)
     def manifest() -> FileResponse:
         return FileResponse(str(static_dir / "manifest.json"), media_type="application/manifest+json")
+
+    nameday_cache: dict[str, Any] = {"date": None, "data": None}
+
+    def _fetch_svatek(date_iso: str) -> str:
+        url = f"https://svatkyapi.cz/api/day/{date_iso}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Pokladna/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        name = str(payload.get("name") or "").strip()
+        holiday = str(payload.get("holidayName") or "").strip()
+        if holiday and name and holiday.lower() != name.lower():
+            return f"{name} ({holiday})"
+        return name or holiday
+
+    @app.get("/api/namedays")
+    def get_namedays() -> dict[str, Any]:
+        now_local = datetime.now(LOCAL_TZ)
+        today_iso = now_local.strftime("%Y-%m-%d")
+        tomorrow_iso = (now_local + timedelta(days=1)).strftime("%Y-%m-%d")
+        if nameday_cache["date"] == today_iso and nameday_cache["data"]:
+            return nameday_cache["data"]
+        try:
+            data = {
+                "date": today_iso,
+                "today": _fetch_svatek(today_iso),
+                "tomorrow": _fetch_svatek(tomorrow_iso),
+            }
+            if data["today"] or data["tomorrow"]:
+                nameday_cache["date"] = today_iso
+                nameday_cache["data"] = data
+            return data
+        except Exception:
+            return {"date": today_iso, "today": "", "tomorrow": ""}
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

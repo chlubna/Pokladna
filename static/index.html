@@ -9,7 +9,7 @@
   <title>Květinářství – Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=17" />
+  <link rel="stylesheet" href="/static/styles.css?v=18" />
 </head>
 <body>
   <div class="app-shell">
@@ -527,15 +527,19 @@
     </div>
   </div>
 
-  <!-- SPOŘIČ OBRAZOVKY (velké bledě zelené hodiny na černém pozadí) -->
+  <!-- SPOŘIČ OBRAZOVKY (velké zelené hodiny na černém pozadí + svátky) -->
   <div id="screensaver" class="screensaver hidden" role="button" aria-label="Probuzení pokladny">
     <div id="screensaver-inner" class="screensaver-inner">
       <div id="screensaver-time" class="screensaver-time">00:00</div>
       <div id="screensaver-date" class="screensaver-date">pondělí 1. ledna 2026</div>
+      <div id="screensaver-namedays" class="screensaver-namedays hidden">
+        <div>Dnes má svátek: <strong id="ss-nameday-today">–</strong></div>
+        <div>Zítra má svátek: <strong id="ss-nameday-tomorrow">–</strong></div>
+      </div>
     </div>
     <div class="screensaver-hint">Klepnutím kamkoli probudíte pokladnu</div>
   </div>
 
-  <script src="/static/app.js?v=17"></script>
+  <script src="/static/app.js?v=18"></script>
 </body>
 </html>
