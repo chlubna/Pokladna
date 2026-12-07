@@ -1,0 +1,1250 @@
+"""SQLite databázová vrstva s WAL režimem, neměnností dokladů a přípravou pro EET 2.0."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+from .config import (
+    ALLOWED_VAT_RATES,
+    BACKUP_DIR,
+    BACKUP_RETENTION_DAYS,
+    DB_PATH,
+    DEFAULT_CATEGORIES,
+    DEFAULT_PIN,
+    DEFAULT_SETTINGS,
+    LOCAL_TZ,
+)
+from .vat import compute_receipt, kc_to_halere
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+    id INTEGER PRIMARY KEY CHECK (id BETWEEN 1 AND 4),
+    name TEXT NOT NULL,
+    vat_rate INTEGER NOT NULL CHECK (vat_rate IN (0, 12, 21)),
+    color TEXT NOT NULL,
+    sort_order INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_no TEXT NOT NULL UNIQUE,
+    doc_type TEXT NOT NULL CHECK (doc_type IN ('SALE', 'STORNO')),
+    storno_of_id INTEGER REFERENCES receipts(id),
+    storno_reason TEXT,
+    created_at_utc TEXT NOT NULL,
+    created_at_local TEXT NOT NULL,
+    business_date TEXT NOT NULL,
+    payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'card')),
+    terminal_status TEXT NOT NULL DEFAULT 'none',
+    terminal_ref TEXT,
+    subtotal_halere INTEGER NOT NULL,
+    item_discount_halere INTEGER NOT NULL DEFAULT 0,
+    cart_discount_type TEXT NOT NULL DEFAULT 'none',
+    cart_discount_value INTEGER NOT NULL DEFAULT 0,
+    cart_discount_halere INTEGER NOT NULL DEFAULT 0,
+    total_discount_halere INTEGER NOT NULL DEFAULT 0,
+    total_halere INTEGER NOT NULL,
+    net_total_halere INTEGER NOT NULL,
+    vat_total_halere INTEGER NOT NULL,
+    cash_tendered_halere INTEGER,
+    cash_change_halere INTEGER,
+    shop_snapshot_json TEXT NOT NULL,
+    payload_sha256 TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_storno_of
+    ON receipts(storno_of_id)
+    WHERE storno_of_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_receipts_business_date
+    ON receipts(business_date);
+
+CREATE INDEX IF NOT EXISTS idx_receipts_created_at_utc
+    ON receipts(created_at_utc);
+
+CREATE TABLE IF NOT EXISTS receipt_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_id INTEGER NOT NULL REFERENCES receipts(id),
+    category_id INTEGER NOT NULL,
+    category_name TEXT NOT NULL,
+    vat_rate INTEGER NOT NULL,
+    quantity INTEGER NOT NULL,
+    unit_price_halere INTEGER NOT NULL,
+    subtotal_halere INTEGER NOT NULL,
+    discount_type TEXT NOT NULL,
+    discount_value INTEGER NOT NULL,
+    discount_halere INTEGER NOT NULL,
+    cart_discount_share_halere INTEGER NOT NULL DEFAULT 0,
+    total_halere INTEGER NOT NULL,
+    net_halere INTEGER NOT NULL,
+    vat_halere INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_receipt_items_receipt_id
+    ON receipt_items(receipt_id);
+
+CREATE TABLE IF NOT EXISTS receipt_vat_summary (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_id INTEGER NOT NULL REFERENCES receipts(id),
+    vat_rate INTEGER NOT NULL,
+    net_halere INTEGER NOT NULL,
+    vat_halere INTEGER NOT NULL,
+    gross_halere INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_receipt_vat_receipt_id
+    ON receipt_vat_summary(receipt_id);
+
+CREATE TABLE IF NOT EXISTS z_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_no TEXT NOT NULL UNIQUE,
+    created_at_utc TEXT NOT NULL,
+    created_at_local TEXT NOT NULL,
+    period_start_utc TEXT,
+    period_end_utc TEXT NOT NULL,
+    first_receipt_id INTEGER,
+    last_receipt_id INTEGER,
+    sale_count INTEGER NOT NULL,
+    storno_count INTEGER NOT NULL,
+    cash_halere INTEGER NOT NULL,
+    card_halere INTEGER NOT NULL,
+    total_halere INTEGER NOT NULL,
+    net_total_halere INTEGER NOT NULL,
+    vat_total_halere INTEGER NOT NULL,
+    summary_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS print_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_kind TEXT NOT NULL CHECK (doc_kind IN ('RECEIPT', 'X_REPORT', 'Z_REPORT', 'TEST')),
+    ref_id INTEGER,
+    printed_at_utc TEXT NOT NULL,
+    is_copy INTEGER NOT NULL DEFAULT 0,
+    driver TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error_message TEXT,
+    preview_text TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS eet_submissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_id INTEGER NOT NULL REFERENCES receipts(id),
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'DISABLED', 'SENT', 'ERROR')),
+    fik TEXT,
+    bkp TEXT,
+    pkp TEXT,
+    created_at_utc TEXT NOT NULL,
+    sent_at_utc TEXT,
+    response_json TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_eet_receipt_id ON eet_submissions(receipt_id);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at_utc TEXT NOT NULL,
+    created_at_local TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    ref_id INTEGER,
+    details_json TEXT NOT NULL
+);
+
+-- Triggery zaručující neměnnost vystavených dokladů, položek, uzávěrek a audit logu (EET 2.0)
+CREATE TRIGGER IF NOT EXISTS trg_receipts_no_update
+BEFORE UPDATE ON receipts
+BEGIN
+    SELECT RAISE(ABORT, 'Vystavený doklad nelze měnit (použijte storno).');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_receipts_no_delete
+BEFORE DELETE ON receipts
+BEGIN
+    SELECT RAISE(ABORT, 'Vystavený doklad nelze smazat (použijte storno).');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_receipt_items_no_update
+BEFORE UPDATE ON receipt_items
+BEGIN
+    SELECT RAISE(ABORT, 'Položky vystaveného dokladu nelze měnit.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_receipt_items_no_delete
+BEFORE DELETE ON receipt_items
+BEGIN
+    SELECT RAISE(ABORT, 'Položky vystaveného dokladu nelze smazat.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_receipt_vat_no_update
+BEFORE UPDATE ON receipt_vat_summary
+BEGIN
+    SELECT RAISE(ABORT, 'DPH souhrn vystaveného dokladu nelze měnit.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_receipt_vat_no_delete
+BEFORE DELETE ON receipt_vat_summary
+BEGIN
+    SELECT RAISE(ABORT, 'DPH souhrn vystaveného dokladu nelze smazat.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_z_reports_no_update
+BEFORE UPDATE ON z_reports
+BEGIN
+    SELECT RAISE(ABORT, 'Z-uzávěrku nelze měnit.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_z_reports_no_delete
+BEFORE DELETE ON z_reports
+BEGIN
+    SELECT RAISE(ABORT, 'Z-uzávěrku nelze smazat.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_audit_log_no_update
+BEFORE UPDATE ON audit_log
+BEGIN
+    SELECT RAISE(ABORT, 'Auditní záznam nelze měnit.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_audit_log_no_delete
+BEFORE DELETE ON audit_log
+BEGIN
+    SELECT RAISE(ABORT, 'Auditní záznam nelze smazat.');
+END;
+"""
+
+
+def now_timestamps() -> tuple[str, str, str]:
+    now_utc = datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(LOCAL_TZ)
+    return (
+        now_utc.isoformat(timespec="seconds"),
+        now_local.isoformat(timespec="seconds"),
+        now_local.strftime("%Y-%m-%d"),
+    )
+
+
+def hash_pin(pin: str, salt: str | None = None) -> tuple[str, str]:
+    if salt is None:
+        salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return dk.hex(), salt
+
+
+def verify_pin_hash(pin: str, expected_hash: str, salt: str) -> bool:
+    computed, _ = hash_pin(pin, salt)
+    return hmac.compare_digest(computed, expected_hash)
+
+
+class Database:
+    def __init__(self, db_path: Path = DB_PATH, backup_dir: Path = BACKUP_DIR) -> None:
+        self.db_path = Path(db_path)
+        self.backup_dir = Path(backup_dir)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        self.init_db()
+
+    def connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=FULL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        conn.execute("PRAGMA busy_timeout=5000;")
+        return conn
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        conn = self.connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            yield conn
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+    @contextmanager
+    def read(self) -> Iterator[sqlite3.Connection]:
+        conn = self.connect()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def init_db(self) -> None:
+        with self.transaction() as conn:
+            conn.executescript(SCHEMA_SQL)
+            utc_now, _, _ = now_timestamps()
+
+            for key, value in DEFAULT_SETTINGS.items():
+                conn.execute(
+                    "INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES (?, ?, ?)",
+                    (key, value, utc_now),
+                )
+
+            # Výchozí PIN 1234 pokud ještě neexistuje
+            existing_pin = conn.execute("SELECT value FROM settings WHERE key = 'pin_hash'").fetchone()
+            if not existing_pin:
+                p_hash, p_salt = hash_pin(DEFAULT_PIN)
+                conn.execute(
+                    "INSERT INTO settings(key, value, updated_at) VALUES ('pin_hash', ?, ?)",
+                    (p_hash, utc_now),
+                )
+                conn.execute(
+                    "INSERT INTO settings(key, value, updated_at) VALUES ('pin_salt', ?, ?)",
+                    (p_salt, utc_now),
+                )
+
+            for cat in DEFAULT_CATEGORIES:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO categories(id, name, vat_rate, color, sort_order, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (cat["id"], cat["name"], cat["vat_rate"], cat["color"], cat["sort_order"], utc_now),
+                )
+
+    def _log_audit(self, conn: sqlite3.Connection, event_type: str, details: dict[str, Any], ref_id: int | None = None) -> None:
+        utc_now, local_now, _ = now_timestamps()
+        conn.execute(
+            """
+            INSERT INTO audit_log(created_at_utc, created_at_local, event_type, ref_id, details_json)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (utc_now, local_now, event_type, ref_id, json.dumps(details, ensure_ascii=False)),
+        )
+
+    def log_audit_event(self, event_type: str, details: dict[str, Any], ref_id: int | None = None) -> None:
+        with self.transaction() as conn:
+            self._log_audit(conn, event_type, details, ref_id)
+
+    def get_all_settings(self) -> dict[str, str]:
+        with self.read() as conn:
+            rows = conn.execute("SELECT key, value FROM settings").fetchall()
+            return {r["key"]: r["value"] for r in rows}
+
+    def get_public_settings(self) -> dict[str, Any]:
+        s = self.get_all_settings()
+        return {
+            "shop_name": s.get("shop_name", ""),
+            "shop_premise": s.get("shop_premise", ""),
+            "shop_address": s.get("shop_address", ""),
+            "shop_ico": s.get("shop_ico", ""),
+            "shop_dic": s.get("shop_dic", ""),
+            "receipt_footer": s.get("receipt_footer", ""),
+            "printer_mode": s.get("printer_mode", "mock"),
+            "printer_device": s.get("printer_device", "/dev/usb/lp0"),
+            "printer_codepage": s.get("printer_codepage", "cp852"),
+            "printer_width": int(s.get("printer_width", "42")),
+            "drawer_pin": int(s.get("drawer_pin", "0")),
+            "pin_protect_settings": s.get("pin_protect_settings", "1") == "1",
+            "pin_protect_storno": s.get("pin_protect_storno", "1") == "1",
+            "pin_protect_zreport": s.get("pin_protect_zreport", "0") == "1",
+            "receipt_prefix": s.get("receipt_prefix", ""),
+        }
+
+    def verify_pin(self, pin: str) -> bool:
+        s = self.get_all_settings()
+        expected = s.get("pin_hash", "")
+        salt = s.get("pin_salt", "")
+        if not expected or not salt:
+            return False
+        ok = verify_pin_hash(pin, expected, salt)
+        if not ok:
+            self.log_audit_event("PIN_FAILED", {"reason": "invalid_pin"})
+        return ok
+
+    def update_pin(self, new_pin: str) -> None:
+        if not (new_pin.isdigit() and len(new_pin) == 4):
+            raise ValueError("PIN musí mít přesně 4 číslice.")
+        p_hash, p_salt = hash_pin(new_pin)
+        utc_now, _, _ = now_timestamps()
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES ('pin_hash', ?, ?)",
+                (p_hash, utc_now),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES ('pin_salt', ?, ?)",
+                (p_salt, utc_now),
+            )
+            self._log_audit(conn, "PIN_CHANGED", {})
+
+    def get_categories(self) -> list[dict[str, Any]]:
+        with self.read() as conn:
+            rows = conn.execute(
+                "SELECT id, name, vat_rate, color, sort_order FROM categories ORDER BY sort_order ASC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_settings_and_categories(self, settings_patch: dict[str, Any], categories: list[dict[str, Any]] | None) -> None:
+        allowed_keys = {
+            "shop_name",
+            "shop_premise",
+            "shop_address",
+            "shop_ico",
+            "shop_dic",
+            "receipt_footer",
+            "printer_mode",
+            "printer_device",
+            "printer_codepage",
+            "printer_width",
+            "drawer_pin",
+            "pin_protect_settings",
+            "pin_protect_storno",
+            "pin_protect_zreport",
+            "receipt_prefix",
+        }
+        utc_now, _, _ = now_timestamps()
+        with self.transaction() as conn:
+            for key, raw_val in settings_patch.items():
+                if key not in allowed_keys:
+                    continue
+                if isinstance(raw_val, bool):
+                    val = "1" if raw_val else "0"
+                else:
+                    val = str(raw_val).strip()
+                if key == "printer_mode" and val not in ("mock", "epson_usb"):
+                    raise ValueError("Neplatný režim tiskárny.")
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES (?, ?, ?)",
+                    (key, val, utc_now),
+                )
+
+            if categories is not None:
+                if len(categories) != 4:
+                    raise ValueError("Musí být zadány přesně 4 druhy zboží.")
+                for cat in categories:
+                    cid = int(cat["id"])
+                    name = str(cat["name"]).strip()
+                    vat_rate = int(cat["vat_rate"])
+                    color = str(cat.get("color", "#1F5C43")).strip()
+                    if cid < 1 or cid > 4:
+                        raise ValueError("ID druhu zboží musí být 1 až 4.")
+                    if not name:
+                        raise ValueError("Název druhu zboží nesmí být prázdný.")
+                    if vat_rate not in ALLOWED_VAT_RATES:
+                        raise ValueError(f"Nepovolená sazba DPH: {vat_rate} %.")
+                    conn.execute(
+                        """
+                        UPDATE categories
+                        SET name = ?, vat_rate = ?, color = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (name, vat_rate, color, utc_now, cid),
+                    )
+
+            self._log_audit(conn, "SETTINGS_UPDATED", {"keys": sorted(settings_patch.keys())})
+
+    def _next_receipt_no(self, conn: sqlite3.Connection, business_date: str, prefix: str) -> str:
+        year = business_date[:4]
+        full_prefix = f"{prefix}{year}-" if prefix else f"{year}-"
+        row = conn.execute(
+            """
+            SELECT receipt_no FROM receipts
+            WHERE receipt_no LIKE ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (f"{full_prefix}%",),
+        ).fetchone()
+        if not row:
+            seq = 1
+        else:
+            tail = row["receipt_no"].split("-")[-1]
+            seq = int(tail) + 1
+        return f"{full_prefix}{seq:06d}"
+
+    def _next_z_report_no(self, conn: sqlite3.Connection, business_date: str) -> str:
+        year = business_date[:4]
+        prefix = f"Z-{year}-"
+        row = conn.execute(
+            "SELECT report_no FROM z_reports WHERE report_no LIKE ? ORDER BY id DESC LIMIT 1",
+            (f"{prefix}%",),
+        ).fetchone()
+        seq = 1 if not row else int(row["report_no"].split("-")[-1]) + 1
+        return f"{prefix}{seq:04d}"
+
+    def create_sale_receipt(
+        self,
+        items_input: list[dict[str, Any]],
+        payment_method: str,
+        cart_discount_type: str = "none",
+        cart_discount_value: int = 0,
+        cash_tendered_kc: int | None = None,
+        terminal_ref: str | None = None,
+    ) -> dict[str, Any]:
+        if payment_method not in ("cash", "card"):
+            raise ValueError("Neplatný způsob platby.")
+
+        with self.transaction() as conn:
+            cats = {
+                r["id"]: dict(r)
+                for r in conn.execute("SELECT id, name, vat_rate FROM categories").fetchall()
+            }
+            enriched_items: list[dict[str, Any]] = []
+            for item in items_input:
+                cid = int(item["category_id"])
+                if cid not in cats:
+                    raise ValueError(f"Neznámá kategorie zboží: {cid}")
+                cat = cats[cid]
+                enriched_items.append(
+                    {
+                        "category_id": cid,
+                        "category_name": cat["name"],
+                        "vat_rate": cat["vat_rate"],
+                        "quantity": int(item.get("quantity", 1)),
+                        "unit_price_kc": int(item["unit_price_kc"]),
+                        "discount_type": item.get("discount_type", "none"),
+                        "discount_value": int(item.get("discount_value", 0)),
+                    }
+                )
+
+            computed = compute_receipt(enriched_items, cart_discount_type, cart_discount_value)
+
+            cash_tendered_h: int | None = None
+            cash_change_h: int | None = None
+            if payment_method == "cash":
+                if cash_tendered_kc is None:
+                    cash_tendered_h = computed.total_halere
+                    cash_change_h = 0
+                else:
+                    cash_tendered_h = kc_to_halere(int(cash_tendered_kc))
+                    if cash_tendered_h < computed.total_halere:
+                        raise ValueError("Přijatá hotovost je nižší než celková částka k úhradě.")
+                    cash_change_h = cash_tendered_h - computed.total_halere
+                terminal_status = "none"
+            else:
+                terminal_status = "manual"
+
+            settings_map = {
+                r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings").fetchall()
+            }
+            shop_snapshot = {
+                "shop_name": settings_map.get("shop_name", ""),
+                "shop_premise": settings_map.get("shop_premise", ""),
+                "shop_address": settings_map.get("shop_address", ""),
+                "shop_ico": settings_map.get("shop_ico", ""),
+                "shop_dic": settings_map.get("shop_dic", ""),
+                "receipt_footer": settings_map.get("receipt_footer", ""),
+            }
+
+            utc_now, local_now, business_date = now_timestamps()
+            receipt_no = self._next_receipt_no(conn, business_date, settings_map.get("receipt_prefix", ""))
+
+            hash_payload = {
+                "receipt_no": receipt_no,
+                "doc_type": "SALE",
+                "created_at_utc": utc_now,
+                "payment_method": payment_method,
+                "total_halere": computed.total_halere,
+                "items": [
+                    {
+                        "category_id": it.category_id,
+                        "vat_rate": it.vat_rate,
+                        "qty": it.quantity,
+                        "total_halere": it.total_halere,
+                    }
+                    for it in computed.items
+                ],
+            }
+            payload_sha256 = hashlib.sha256(
+                json.dumps(hash_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
+
+            cur = conn.execute(
+                """
+                INSERT INTO receipts(
+                    receipt_no, doc_type, storno_of_id, storno_reason,
+                    created_at_utc, created_at_local, business_date,
+                    payment_method, terminal_status, terminal_ref,
+                    subtotal_halere, item_discount_halere,
+                    cart_discount_type, cart_discount_value, cart_discount_halere,
+                    total_discount_halere, total_halere, net_total_halere, vat_total_halere,
+                    cash_tendered_halere, cash_change_halere,
+                    shop_snapshot_json, payload_sha256
+                ) VALUES (?, 'SALE', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    receipt_no,
+                    utc_now,
+                    local_now,
+                    business_date,
+                    payment_method,
+                    terminal_status,
+                    terminal_ref,
+                    computed.subtotal_halere,
+                    computed.item_discount_total_halere,
+                    computed.cart_discount_type,
+                    computed.cart_discount_value,
+                    computed.cart_discount_halere,
+                    computed.total_discount_halere,
+                    computed.total_halere,
+                    computed.net_total_halere,
+                    computed.vat_total_halere,
+                    cash_tendered_h,
+                    cash_change_h,
+                    json.dumps(shop_snapshot, ensure_ascii=False),
+                    payload_sha256,
+                ),
+            )
+            receipt_id = int(cur.lastrowid)
+
+            for it in computed.items:
+                conn.execute(
+                    """
+                    INSERT INTO receipt_items(
+                        receipt_id, category_id, category_name, vat_rate,
+                        quantity, unit_price_halere, subtotal_halere,
+                        discount_type, discount_value, discount_halere,
+                        cart_discount_share_halere, total_halere, net_halere, vat_halere
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        receipt_id,
+                        it.category_id,
+                        it.category_name,
+                        it.vat_rate,
+                        it.quantity,
+                        it.unit_price_halere,
+                        it.subtotal_halere,
+                        it.discount_type,
+                        it.discount_value,
+                        it.discount_halere,
+                        it.cart_discount_share_halere,
+                        it.total_halere,
+                        it.net_halere,
+                        it.vat_halere,
+                    ),
+                )
+
+            for v in computed.vat_summary:
+                conn.execute(
+                    """
+                    INSERT INTO receipt_vat_summary(receipt_id, vat_rate, net_halere, vat_halere, gross_halere)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (receipt_id, v.vat_rate, v.net_halere, v.vat_halere, v.gross_halere),
+                )
+
+            conn.execute(
+                """
+                INSERT INTO eet_submissions(receipt_id, status, created_at_utc)
+                VALUES (?, 'DISABLED', ?)
+                """,
+                (receipt_id, utc_now),
+            )
+
+            self._log_audit(
+                conn,
+                "RECEIPT_CREATED",
+                {"receipt_no": receipt_no, "payment_method": payment_method, "total_halere": computed.total_halere},
+                ref_id=receipt_id,
+            )
+
+        return self.get_receipt(receipt_id)
+
+    def create_storno_receipt(self, original_receipt_id: int, reason: str = "") -> dict[str, Any]:
+        clean_reason = reason.strip() or "Storno dokladu"
+        with self.transaction() as conn:
+            orig = conn.execute("SELECT * FROM receipts WHERE id = ?", (original_receipt_id,)).fetchone()
+            if not orig:
+                raise LookupError("Původní doklad nebyl nalezen.")
+            if orig["doc_type"] != "SALE":
+                raise ValueError("Nelze stornovat storno doklad.")
+
+            existing_storno = conn.execute(
+                "SELECT id, receipt_no FROM receipts WHERE storno_of_id = ?",
+                (original_receipt_id,),
+            ).fetchone()
+            if existing_storno:
+                raise ValueError(f"Doklad již byl stornován dokladem {existing_storno['receipt_no']}.")
+
+            orig_items = conn.execute(
+                "SELECT * FROM receipt_items WHERE receipt_id = ? ORDER BY id ASC",
+                (original_receipt_id,),
+            ).fetchall()
+            orig_vat = conn.execute(
+                "SELECT * FROM receipt_vat_summary WHERE receipt_id = ? ORDER BY vat_rate DESC",
+                (original_receipt_id,),
+            ).fetchall()
+
+            settings_map = {
+                r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings").fetchall()
+            }
+            utc_now, local_now, business_date = now_timestamps()
+            receipt_no = self._next_receipt_no(conn, business_date, settings_map.get("receipt_prefix", ""))
+
+            hash_payload = {
+                "receipt_no": receipt_no,
+                "doc_type": "STORNO",
+                "storno_of_id": original_receipt_id,
+                "created_at_utc": utc_now,
+                "total_halere": -orig["total_halere"],
+            }
+            payload_sha256 = hashlib.sha256(
+                json.dumps(hash_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
+
+            cur = conn.execute(
+                """
+                INSERT INTO receipts(
+                    receipt_no, doc_type, storno_of_id, storno_reason,
+                    created_at_utc, created_at_local, business_date,
+                    payment_method, terminal_status, terminal_ref,
+                    subtotal_halere, item_discount_halere,
+                    cart_discount_type, cart_discount_value, cart_discount_halere,
+                    total_discount_halere, total_halere, net_total_halere, vat_total_halere,
+                    cash_tendered_halere, cash_change_halere,
+                    shop_snapshot_json, payload_sha256
+                ) VALUES (?, 'STORNO', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+                """,
+                (
+                    receipt_no,
+                    original_receipt_id,
+                    clean_reason,
+                    utc_now,
+                    local_now,
+                    business_date,
+                    orig["payment_method"],
+                    "none" if orig["payment_method"] == "cash" else "manual_storno",
+                    -orig["subtotal_halere"],
+                    -orig["item_discount_halere"],
+                    orig["cart_discount_type"],
+                    orig["cart_discount_value"],
+                    -orig["cart_discount_halere"],
+                    -orig["total_discount_halere"],
+                    -orig["total_halere"],
+                    -orig["net_total_halere"],
+                    -orig["vat_total_halere"],
+                    orig["shop_snapshot_json"],
+                    payload_sha256,
+                ),
+            )
+            storno_id = int(cur.lastrowid)
+
+            for it in orig_items:
+                conn.execute(
+                    """
+                    INSERT INTO receipt_items(
+                        receipt_id, category_id, category_name, vat_rate,
+                        quantity, unit_price_halere, subtotal_halere,
+                        discount_type, discount_value, discount_halere,
+                        cart_discount_share_halere, total_halere, net_halere, vat_halere
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        storno_id,
+                        it["category_id"],
+                        it["category_name"],
+                        it["vat_rate"],
+                        -it["quantity"],
+                        it["unit_price_halere"],
+                        -it["subtotal_halere"],
+                        it["discount_type"],
+                        it["discount_value"],
+                        -it["discount_halere"],
+                        -it["cart_discount_share_halere"],
+                        -it["total_halere"],
+                        -it["net_halere"],
+                        -it["vat_halere"],
+                    ),
+                )
+
+            for v in orig_vat:
+                conn.execute(
+                    """
+                    INSERT INTO receipt_vat_summary(receipt_id, vat_rate, net_halere, vat_halere, gross_halere)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (storno_id, v["vat_rate"], -v["net_halere"], -v["vat_halere"], -v["gross_halere"]),
+                )
+
+            conn.execute(
+                "INSERT INTO eet_submissions(receipt_id, status, created_at_utc) VALUES (?, 'DISABLED', ?)",
+                (storno_id, utc_now),
+            )
+
+            self._log_audit(
+                conn,
+                "STORNO_CREATED",
+                {
+                    "receipt_no": receipt_no,
+                    "storno_of_id": original_receipt_id,
+                    "storno_of_no": orig["receipt_no"],
+                    "reason": clean_reason,
+                    "total_halere": -orig["total_halere"],
+                },
+                ref_id=storno_id,
+            )
+
+        return self.get_receipt(storno_id)
+
+    def get_receipt(self, receipt_id: int) -> dict[str, Any]:
+        with self.read() as conn:
+            row = conn.execute(
+                """
+                SELECT r.*,
+                       s.id AS storno_by_id,
+                       s.receipt_no AS storno_by_no,
+                       orig.receipt_no AS storno_of_no
+                FROM receipts r
+                LEFT JOIN receipts s ON s.storno_of_id = r.id
+                LEFT JOIN receipts orig ON orig.id = r.storno_of_id
+                WHERE r.id = ?
+                """,
+                (receipt_id,),
+            ).fetchone()
+            if not row:
+                raise LookupError("Doklad nebyl nalezen.")
+
+            items = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM receipt_items WHERE receipt_id = ? ORDER BY id ASC",
+                    (receipt_id,),
+                ).fetchall()
+            ]
+            vat_summary = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT vat_rate, net_halere, vat_halere, gross_halere FROM receipt_vat_summary WHERE receipt_id = ? ORDER BY vat_rate DESC",
+                    (receipt_id,),
+                ).fetchall()
+            ]
+            prints = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, printed_at_utc, is_copy, driver, status FROM print_log WHERE doc_kind = 'RECEIPT' AND ref_id = ? ORDER BY id ASC",
+                    (receipt_id,),
+                ).fetchall()
+            ]
+
+            data = dict(row)
+            data["shop"] = json.loads(data.pop("shop_snapshot_json"))
+            data["items"] = items
+            data["vat_summary"] = vat_summary
+            data["prints"] = prints
+            data["is_stornoed"] = data["storno_by_id"] is not None
+            return data
+
+    def list_receipts(
+        self,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        search: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if date_from:
+            clauses.append("r.business_date >= ?")
+            params.append(date_from)
+        if date_to:
+            clauses.append("r.business_date <= ?")
+            params.append(date_to)
+        if search:
+            clauses.append("r.receipt_no LIKE ?")
+            params.append(f"%{search.strip()}%")
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"""
+            SELECT r.id, r.receipt_no, r.doc_type, r.storno_of_id, r.storno_reason,
+                   r.created_at_local, r.business_date, r.payment_method,
+                   r.total_halere, r.total_discount_halere,
+                   s.id AS storno_by_id, s.receipt_no AS storno_by_no,
+                   orig.receipt_no AS storno_of_no,
+                   (SELECT COUNT(*) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_count,
+                   (SELECT GROUP_CONCAT(ri.category_name, ', ') FROM receipt_items ri WHERE ri.receipt_id = r.id) AS items_preview
+            FROM receipts r
+            LEFT JOIN receipts s ON s.storno_of_id = r.id
+            LEFT JOIN receipts orig ON orig.id = r.storno_of_id
+            {where_sql}
+            ORDER BY r.id DESC
+            LIMIT ?
+        """
+        params.append(limit)
+        with self.read() as conn:
+            rows = conn.execute(sql, params).fetchall()
+            result = []
+            for r in rows:
+                d = dict(r)
+                d["is_stornoed"] = d["storno_by_id"] is not None
+                result.append(d)
+            return result
+
+    def compute_period_summary(
+        self,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        after_receipt_id: int | None = None,
+    ) -> dict[str, Any]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if date_from:
+            clauses.append("business_date >= ?")
+            params.append(date_from)
+        if date_to:
+            clauses.append("business_date <= ?")
+            params.append(date_to)
+        if after_receipt_id is not None:
+            clauses.append("id > ?")
+            params.append(after_receipt_id)
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+        with self.read() as conn:
+            agg = conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS doc_count,
+                    SUM(CASE WHEN doc_type = 'SALE' THEN 1 ELSE 0 END) AS sale_count,
+                    SUM(CASE WHEN doc_type = 'STORNO' THEN 1 ELSE 0 END) AS storno_count,
+                    COALESCE(SUM(CASE WHEN doc_type = 'SALE' THEN total_halere ELSE 0 END), 0) AS sale_total_halere,
+                    COALESCE(SUM(CASE WHEN doc_type = 'STORNO' THEN total_halere ELSE 0 END), 0) AS storno_total_halere,
+                    COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_halere ELSE 0 END), 0) AS cash_halere,
+                    COALESCE(SUM(CASE WHEN payment_method = 'card' THEN total_halere ELSE 0 END), 0) AS card_halere,
+                    COALESCE(SUM(total_halere), 0) AS total_halere,
+                    COALESCE(SUM(net_total_halere), 0) AS net_total_halere,
+                    COALESCE(SUM(vat_total_halere), 0) AS vat_total_halere,
+                    COALESCE(SUM(total_discount_halere), 0) AS discount_total_halere,
+                    MIN(id) AS first_receipt_id,
+                    MAX(id) AS last_receipt_id,
+                    MIN(created_at_utc) AS first_created_utc,
+                    MAX(created_at_utc) AS last_created_utc
+                FROM receipts
+                {where_sql}
+                """,
+                params,
+            ).fetchone()
+
+            vat_rows = conn.execute(
+                f"""
+                SELECT v.vat_rate,
+                       COALESCE(SUM(v.net_halere), 0) AS net_halere,
+                       COALESCE(SUM(v.vat_halere), 0) AS vat_halere,
+                       COALESCE(SUM(v.gross_halere), 0) AS gross_halere
+                FROM receipt_vat_summary v
+                JOIN receipts r ON r.id = v.receipt_id
+                {where_sql.replace('business_date', 'r.business_date').replace('id >', 'r.id >')}
+                GROUP BY v.vat_rate
+                ORDER BY v.vat_rate DESC
+                """,
+                params,
+            ).fetchall()
+
+            cat_rows = conn.execute(
+                f"""
+                SELECT ri.category_id,
+                       ri.category_name,
+                       ri.vat_rate,
+                       COALESCE(SUM(ri.quantity), 0) AS quantity,
+                       COALESCE(SUM(ri.total_halere), 0) AS total_halere
+                FROM receipt_items ri
+                JOIN receipts r ON r.id = ri.receipt_id
+                {where_sql.replace('business_date', 'r.business_date').replace('id >', 'r.id >')}
+                GROUP BY ri.category_id, ri.category_name, ri.vat_rate
+                ORDER BY ri.category_id ASC
+                """,
+                params,
+            ).fetchall()
+
+            last_z = conn.execute("SELECT * FROM z_reports ORDER BY id DESC LIMIT 1").fetchone()
+
+        return {
+            "doc_count": int(agg["doc_count"] or 0),
+            "sale_count": int(agg["sale_count"] or 0),
+            "storno_count": int(agg["storno_count"] or 0),
+            "sale_total_halere": int(agg["sale_total_halere"] or 0),
+            "storno_total_halere": int(agg["storno_total_halere"] or 0),
+            "cash_halere": int(agg["cash_halere"] or 0),
+            "card_halere": int(agg["card_halere"] or 0),
+            "total_halere": int(agg["total_halere"] or 0),
+            "net_total_halere": int(agg["net_total_halere"] or 0),
+            "vat_total_halere": int(agg["vat_total_halere"] or 0),
+            "discount_total_halere": int(agg["discount_total_halere"] or 0),
+            "first_receipt_id": agg["first_receipt_id"],
+            "last_receipt_id": agg["last_receipt_id"],
+            "first_created_utc": agg["first_created_utc"],
+            "last_created_utc": agg["last_created_utc"],
+            "vat_summary": [dict(r) for r in vat_rows],
+            "category_summary": [dict(r) for r in cat_rows],
+            "last_z_report": dict(last_z) if last_z else None,
+        }
+
+    def get_open_shift_summary(self) -> dict[str, Any]:
+        with self.read() as conn:
+            last_z = conn.execute("SELECT id, last_receipt_id, created_at_utc, report_no FROM z_reports ORDER BY id DESC LIMIT 1").fetchone()
+        after_id = int(last_z["last_receipt_id"]) if (last_z and last_z["last_receipt_id"] is not None) else 0
+        summary = self.compute_period_summary(after_receipt_id=after_id)
+        summary["since_z_report_no"] = last_z["report_no"] if last_z else None
+        summary["since_z_created_utc"] = last_z["created_at_utc"] if last_z else None
+        return summary
+
+    def create_z_report(self) -> dict[str, Any]:
+        with self.transaction() as conn:
+            last_z = conn.execute(
+                "SELECT id, last_receipt_id, created_at_utc FROM z_reports ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            after_id = int(last_z["last_receipt_id"]) if (last_z and last_z["last_receipt_id"] is not None) else 0
+
+            utc_now, local_now, business_date = now_timestamps()
+            report_no = self._next_z_report_no(conn, business_date)
+
+            agg = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS doc_count,
+                    SUM(CASE WHEN doc_type = 'SALE' THEN 1 ELSE 0 END) AS sale_count,
+                    SUM(CASE WHEN doc_type = 'STORNO' THEN 1 ELSE 0 END) AS storno_count,
+                    COALESCE(SUM(CASE WHEN doc_type = 'SALE' THEN total_halere ELSE 0 END), 0) AS sale_total_halere,
+                    COALESCE(SUM(CASE WHEN doc_type = 'STORNO' THEN total_halere ELSE 0 END), 0) AS storno_total_halere,
+                    COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_halere ELSE 0 END), 0) AS cash_halere,
+                    COALESCE(SUM(CASE WHEN payment_method = 'card' THEN total_halere ELSE 0 END), 0) AS card_halere,
+                    COALESCE(SUM(total_halere), 0) AS total_halere,
+                    COALESCE(SUM(net_total_halere), 0) AS net_total_halere,
+                    COALESCE(SUM(vat_total_halere), 0) AS vat_total_halere,
+                    COALESCE(SUM(total_discount_halere), 0) AS discount_total_halere,
+                    MIN(id) AS first_receipt_id,
+                    MAX(id) AS last_receipt_id,
+                    MIN(created_at_utc) AS first_created_utc
+                FROM receipts
+                WHERE id > ?
+                """,
+                (after_id,),
+            ).fetchone()
+
+            vat_rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT v.vat_rate,
+                           COALESCE(SUM(v.net_halere), 0) AS net_halere,
+                           COALESCE(SUM(v.vat_halere), 0) AS vat_halere,
+                           COALESCE(SUM(v.gross_halere), 0) AS gross_halere
+                    FROM receipt_vat_summary v
+                    JOIN receipts r ON r.id = v.receipt_id
+                    WHERE r.id > ?
+                    GROUP BY v.vat_rate
+                    ORDER BY v.vat_rate DESC
+                    """,
+                    (after_id,),
+                ).fetchall()
+            ]
+            cat_rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT ri.category_id, ri.category_name, ri.vat_rate,
+                           COALESCE(SUM(ri.quantity), 0) AS quantity,
+                           COALESCE(SUM(ri.total_halere), 0) AS total_halere
+                    FROM receipt_items ri
+                    JOIN receipts r ON r.id = ri.receipt_id
+                    WHERE r.id > ?
+                    GROUP BY ri.category_id, ri.category_name, ri.vat_rate
+                    ORDER BY ri.category_id ASC
+                    """,
+                    (after_id,),
+                ).fetchall()
+            ]
+
+            period_start = last_z["created_at_utc"] if last_z else agg["first_created_utc"]
+            last_receipt_id = agg["last_receipt_id"] if agg["last_receipt_id"] is not None else (last_z["last_receipt_id"] if last_z else None)
+
+            summary_payload = {
+                "sale_total_halere": int(agg["sale_total_halere"] or 0),
+                "storno_total_halere": int(agg["storno_total_halere"] or 0),
+                "discount_total_halere": int(agg["discount_total_halere"] or 0),
+                "vat_summary": vat_rows,
+                "category_summary": cat_rows,
+            }
+
+            cur = conn.execute(
+                """
+                INSERT INTO z_reports(
+                    report_no, created_at_utc, created_at_local,
+                    period_start_utc, period_end_utc,
+                    first_receipt_id, last_receipt_id,
+                    sale_count, storno_count,
+                    cash_halere, card_halere, total_halere,
+                    net_total_halere, vat_total_halere, summary_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    report_no,
+                    utc_now,
+                    local_now,
+                    period_start,
+                    utc_now,
+                    agg["first_receipt_id"],
+                    last_receipt_id,
+                    int(agg["sale_count"] or 0),
+                    int(agg["storno_count"] or 0),
+                    int(agg["cash_halere"] or 0),
+                    int(agg["card_halere"] or 0),
+                    int(agg["total_halere"] or 0),
+                    int(agg["net_total_halere"] or 0),
+                    int(agg["vat_total_halere"] or 0),
+                    json.dumps(summary_payload, ensure_ascii=False),
+                ),
+            )
+            z_id = int(cur.lastrowid)
+            self._log_audit(
+                conn,
+                "Z_REPORT_CREATED",
+                {"report_no": report_no, "total_halere": int(agg["total_halere"] or 0)},
+                ref_id=z_id,
+            )
+
+        return self.get_z_report(z_id)
+
+    def get_z_report(self, z_id: int) -> dict[str, Any]:
+        with self.read() as conn:
+            row = conn.execute("SELECT * FROM z_reports WHERE id = ?", (z_id,)).fetchone()
+            if not row:
+                raise LookupError("Z-uzávěrka nebyla nalezena.")
+            d = dict(row)
+            extra = json.loads(d.pop("summary_json"))
+            d.update(extra)
+            return d
+
+    def list_z_reports(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self.read() as conn:
+            rows = conn.execute("SELECT * FROM z_reports ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                extra = json.loads(d.pop("summary_json"))
+                d.update(extra)
+                out.append(d)
+            return out
+
+    def log_print(
+        self,
+        doc_kind: str,
+        ref_id: int | None,
+        is_copy: bool,
+        driver: str,
+        status: str,
+        preview_text: str,
+        error_message: str | None = None,
+    ) -> int:
+        utc_now, _, _ = now_timestamps()
+        with self.transaction() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO print_log(doc_kind, ref_id, printed_at_utc, is_copy, driver, status, error_message, preview_text)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (doc_kind, ref_id, utc_now, 1 if is_copy else 0, driver, status, error_message, preview_text),
+            )
+            return int(cur.lastrowid)
+
+    def export_receipts_rows(self, date_from: str | None = None, date_to: str | None = None) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if date_from:
+            clauses.append("r.business_date >= ?")
+            params.append(date_from)
+        if date_to:
+            clauses.append("r.business_date <= ?")
+            params.append(date_to)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+        with self.read() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT r.id, r.receipt_no, r.doc_type, r.created_at_local, r.business_date,
+                       r.payment_method, r.total_halere, r.net_total_halere, r.vat_total_halere,
+                       r.total_discount_halere, r.storno_reason,
+                       orig.receipt_no AS storno_of_no
+                FROM receipts r
+                LEFT JOIN receipts orig ON orig.id = r.storno_of_id
+                {where_sql}
+                ORDER BY r.id ASC
+                """,
+                params,
+            ).fetchall()
+
+            vat_map: dict[int, dict[int, dict[str, int]]] = {}
+            if rows:
+                ids = [r["id"] for r in rows]
+                placeholders = ",".join("?" for _ in ids)
+                for vr in conn.execute(
+                    f"SELECT receipt_id, vat_rate, net_halere, vat_halere, gross_halere FROM receipt_vat_summary WHERE receipt_id IN ({placeholders})",
+                    ids,
+                ).fetchall():
+                    vat_map.setdefault(vr["receipt_id"], {})[vr["vat_rate"]] = dict(vr)
+
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                d = dict(r)
+                d["vat_by_rate"] = vat_map.get(r["id"], {})
+                out.append(d)
+            return out
+
+    def create_backup(self, retention_days: int = BACKUP_RETENTION_DAYS) -> dict[str, Any]:
+        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        _, local_now, _ = now_timestamps()
+        stamp = local_now.replace(":", "-").replace("T", "_").split("+")[0]
+        target = self.backup_dir / f"pokladna_{stamp}.db"
+
+        src = self.connect()
+        try:
+            dst = sqlite3.connect(str(target))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+
+        # Úklid starších záloh
+        removed = 0
+        if retention_days > 0:
+            cutoff = datetime.now(timezone.utc).timestamp() - retention_days * 86400
+            for path in self.backup_dir.glob("pokladna_*.db"):
+                if path != target and path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+                    removed += 1
+
+        size_bytes = target.stat().st_size
+        self.log_audit_event("BACKUP_CREATED", {"file": target.name, "size_bytes": size_bytes, "removed_old": removed})
+        return {"filename": target.name, "path": str(target), "size_bytes": size_bytes}
+
+    def list_backups(self, limit: int = 20) -> list[dict[str, Any]]:
+        if not self.backup_dir.exists():
+            return []
+        files = sorted(self.backup_dir.glob("pokladna_*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+        out = []
+        for p in files[:limit]:
+            st = p.stat()
+            out.append(
+                {
+                    "filename": p.name,
+                    "size_bytes": st.st_size,
+                    "modified_at": datetime.fromtimestamp(st.st_mtime, tz=LOCAL_TZ).isoformat(timespec="seconds"),
+                }
+            )
+        return out
+
+    def get_wal_status(self) -> str:
+        with self.read() as conn:
+            row = conn.execute("PRAGMA journal_mode;").fetchone()
+            return str(row[0]) if row else "unknown"

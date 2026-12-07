@@ -1,0 +1,160 @@
+"""Automatické testy pro pokladnu (DPH, slevy, neměnnost dokladů, storno, uzávěrky, CSV, PIN)."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pokladna.db import Database
+from pokladna.main import create_app
+from pokladna.vat import compute_receipt, split_vat_from_gross
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> tuple[TestClient, Database]:
+    db = Database(db_path=tmp_path / "test.db", backup_dir=tmp_path / "backups")
+    app = create_app(db=db)
+    return TestClient(app), db
+
+
+def test_czech_vat_math():
+    # 250 Kč s 21% DPH -> DPH = 43,39 Kč, základ = 206,61 Kč
+    net, vat = split_vat_from_gross(25000, 21)
+    assert net == 20661
+    assert vat == 4339
+    assert net + vat == 25000
+
+    # 180 Kč s 12% DPH -> DPH = 19,29 Kč, základ = 160,71 Kč
+    net12, vat12 = split_vat_from_gross(18000, 12)
+    assert net12 == 16071
+    assert vat12 == 1929
+    assert net12 + vat12 == 18000
+
+    # Symetrie pro storno
+    s_net, s_vat = split_vat_from_gross(-25000, 21)
+    assert s_net == -20661
+    assert s_vat == -4339
+
+
+def test_receipt_discounts_and_vat_allocation():
+    computed = compute_receipt(
+        [
+            {
+                "category_id": 1,
+                "category_name": "Řezané květiny",
+                "vat_rate": 21,
+                "quantity": 3,
+                "unit_price_kc": 100,
+                "discount_type": "percent",
+                "discount_value": 10,  # 300 - 30 = 270 Kč
+            },
+            {
+                "category_id": 2,
+                "category_name": "Pokojové rostliny",
+                "vat_rate": 12,
+                "quantity": 1,
+                "unit_price_kc": 130,
+                "discount_type": "none",
+                "discount_value": 0,  # 130 Kč
+            },
+        ],
+        cart_discount_type="amount",
+        cart_discount_value=40,  # celkem před slevou košíku 400 -> po slevě 360 Kč
+    )
+    assert computed.subtotal_halere == 43000
+    assert computed.item_discount_total_halere == 3000
+    assert computed.cart_discount_halere == 4000
+    assert computed.total_halere == 36000
+    assert sum(v.gross_halere for v in computed.vat_summary) == 36000
+    assert computed.net_total_halere + computed.vat_total_halere == 36000
+
+
+def test_full_sale_storno_immutability_and_reports(client):
+    tc, db = client
+    assert db.get_wal_status().lower() == "wal"
+
+    # 1. Prodej hotově s vrácením
+    res = tc.post(
+        "/api/receipts",
+        json={
+            "items": [
+                {"category_id": 1, "quantity": 2, "unit_price_kc": 125},
+                {"category_id": 2, "quantity": 1, "unit_price_kc": 180},
+            ],
+            "payment_method": "cash",
+            "cash_tendered_kc": 500,
+        },
+    )
+    assert res.status_code == 200
+    r1 = res.json()
+    assert r1["total_halere"] == 43000
+    assert r1["cash_change_halere"] == 7000
+    assert r1["print_result"]["drawer_opened"] is True
+    assert "CELKEM K ÚHRADĚ:" in r1["preview_text"]
+
+    # 2. Neměnnost vystaveného dokladu v SQLite (triggery)
+    with pytest.raises(sqlite3.IntegrityError):
+        with db.transaction() as conn:
+            conn.execute("UPDATE receipts SET total_halere = 0 WHERE id = ?", (r1["id"],))
+    with pytest.raises(sqlite3.IntegrityError):
+        with db.transaction() as conn:
+            conn.execute("DELETE FROM receipts WHERE id = ?", (r1["id"],))
+
+    # 3. Storno bez PINu selže (výchozí PIN je 1234)
+    res_no_pin = tc.post(f"/api/receipts/{r1['id']}/storno", json={"reason": "Omyl"})
+    assert res_no_pin.status_code == 403
+
+    # 4. Storno s platným PINem projde
+    res_storno = tc.post(
+        f"/api/receipts/{r1['id']}/storno",
+        json={"reason": "Zákazník si to rozmyslel"},
+        headers={"X-POS-PIN": "1234"},
+    )
+    assert res_storno.status_code == 200
+    storno = res_storno.json()
+    assert storno["doc_type"] == "STORNO"
+    assert storno["total_halere"] == -43000
+
+    # 5. Dvojité storno stejného dokladu je zakázáno
+    res_dup = tc.post(
+        f"/api/receipts/{r1['id']}/storno",
+        json={"reason": "Podruhé"},
+        headers={"X-POS-PIN": "1234"},
+    )
+    assert res_dup.status_code == 400
+
+    # 6. Druhý prodej kartou
+    res2 = tc.post(
+        "/api/receipts",
+        json={
+            "items": [{"category_id": 3, "quantity": 1, "unit_price_kc": 350}],
+            "payment_method": "card",
+        },
+    )
+    assert res2.status_code == 200
+    assert res2.json()["print_result"]["drawer_opened"] is False
+
+    # 7. Z-uzávěrka musí mít po stornu prvního dokladu přesně 350 Kč (karta)
+    res_z = tc.post("/api/reports/z")
+    assert res_z.status_code == 200
+    z = res_z.json()
+    assert z["sale_count"] == 2
+    assert z["storno_count"] == 1
+    assert z["cash_halere"] == 0
+    assert z["card_halere"] == 35000
+    assert z["total_halere"] == 35000
+
+    # 8. Export CSV pro účetní
+    res_csv = tc.get("/api/export/csv")
+    assert res_csv.status_code == 200
+    text = res_csv.content.decode("utf-8-sig")
+    assert "Číslo dokladu;Typ;" in text
+    assert "Storno;20" in text or ";Storno;" in text
+
+    # 9. Online záloha DB
+    res_bk = tc.post("/api/backups/create", headers={"X-POS-PIN": "1234"})
+    assert res_bk.status_code == 200
+    assert Path(res_bk.json()["backup"]["path"]).exists()

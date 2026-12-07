@@ -1,0 +1,334 @@
+"""Formátování účtenek/uzávěrek a tiskový ovladač (Mock + Epson TM-T88V ESC/POS)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .config import LOCAL_TZ
+
+# ESC/POS konstanty pro Epson TM-T88V + pokladní zásuvku Virtuos C410 (RJ11/DK)
+ESC = b"\x1b"
+GS = b"\x1d"
+CMD_INIT = ESC + b"@"
+CMD_CODEPAGE_PC852 = ESC + b"t\x12"  # Epson TM-T88V: Page 18 (0x12) = PC852 (Latin2 / čeština)
+CMD_ALIGN_LEFT = ESC + b"a\x00"
+CMD_ALIGN_CENTER = ESC + b"a\x01"
+CMD_BOLD_ON = ESC + b"E\x01"
+CMD_BOLD_OFF = ESC + b"E\x00"
+CMD_DOUBLE_H_ON = GS + b"!\x01"
+CMD_NORMAL_SIZE = GS + b"!\x00"
+CMD_CUT_PARTIAL = GS + b"V\x42\x03"
+
+
+def fmt_kc(halere: int) -> str:
+    """Formátuje haléře na český formát (např. 12500 -> '125,00', celé -> '125 Kč' při celých)."""
+    sign = "-" if halere < 0 else ""
+    abs_h = abs(halere)
+    kc = abs_h // 100
+    rem = abs_h % 100
+    kc_str = f"{kc:,}".replace(",", " ")
+    return f"{sign}{kc_str},{rem:02d}"
+
+
+def fmt_kc_whole(halere: int) -> str:
+    sign = "-" if halere < 0 else ""
+    abs_h = abs(halere)
+    kc = abs_h // 100
+    rem = abs_h % 100
+    kc_str = f"{kc:,}".replace(",", " ")
+    if rem == 0:
+        return f"{sign}{kc_str} Kč"
+    return f"{sign}{kc_str},{rem:02d} Kč"
+
+
+def fmt_dt_local(iso_str: str | None) -> str:
+    if not iso_str:
+        return "-"
+    try:
+        dt = datetime.fromisoformat(iso_str).astimezone(LOCAL_TZ)
+        return dt.strftime("%d.%m.%Y %H:%M:%S")
+    except ValueError:
+        return iso_str
+
+
+def _lr(left: str, right: str, width: int) -> str:
+    space = width - len(left) - len(right)
+    if space >= 1:
+        return f"{left}{' ' * space}{right}"
+    max_left = max(1, width - len(right) - 1)
+    return f"{left[:max_left]} {right}"
+
+
+def _center(text: str, width: int) -> str:
+    if len(text) >= width:
+        return text[:width]
+    pad = (width - len(text)) // 2
+    return (" " * pad) + text
+
+
+def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool = False) -> str:
+    sep = "-" * width
+    dsep = "=" * width
+    shop = receipt.get("shop") or {}
+    lines: list[str] = []
+
+    if is_copy:
+        lines.append(_center("*** KOPIE DOKLADU ***", width))
+        lines.append(sep)
+    if receipt.get("doc_type") == "STORNO":
+        lines.append(_center("*** STORNO DOKLAD ***", width))
+        lines.append(sep)
+
+    if shop.get("shop_name"):
+        lines.append(_center(shop["shop_name"], width))
+    if shop.get("shop_premise"):
+        lines.append(_center(shop["shop_premise"], width))
+    if shop.get("shop_address"):
+        lines.append(_center(shop["shop_address"], width))
+
+    id_parts = []
+    if shop.get("shop_ico"):
+        id_parts.append(f"IČO: {shop['shop_ico']}")
+    if shop.get("shop_dic"):
+        id_parts.append(f"DIČ: {shop['shop_dic']}")
+    if id_parts:
+        lines.append(_center("  ".join(id_parts), width))
+
+    lines.append(sep)
+    lines.append(_lr("Doklad č.:", str(receipt["receipt_no"]), width))
+    lines.append(_lr("Datum:", fmt_dt_local(receipt.get("created_at_local")), width))
+    pay_label = "Hotovost" if receipt.get("payment_method") == "cash" else "Platební karta"
+    lines.append(_lr("Platba:", pay_label, width))
+    if receipt.get("storno_of_no"):
+        lines.append(_lr("Ke dokladu:", str(receipt["storno_of_no"]), width))
+    if receipt.get("storno_reason"):
+        lines.append(f"Důvod: {receipt['storno_reason'][:width - 7]}")
+    lines.append(sep)
+
+    for it in receipt.get("items", []):
+        name = f"{it['category_name']} ({it['vat_rate']}%)"
+        total_str = fmt_kc_whole(it["total_halere"])
+        lines.append(_lr(name, total_str, width))
+        if abs(int(it["quantity"])) != 1 or int(it["discount_halere"]) != 0:
+            detail = f"  {it['quantity']} x {fmt_kc_whole(it['unit_price_halere'])}"
+            if int(it["discount_halere"]) != 0:
+                if it["discount_type"] == "percent":
+                    detail += f" (sleva {it['discount_value']}%)"
+                else:
+                    detail += f" (sleva {fmt_kc_whole(abs(it['discount_halere']))})"
+            lines.append(detail[:width])
+
+    if int(receipt.get("cart_discount_halere", 0)) != 0:
+        lines.append(sep)
+        cd_label = "Sleva na nákup"
+        if receipt.get("cart_discount_type") == "percent":
+            cd_label += f" ({receipt['cart_discount_value']}%)"
+        lines.append(_lr(cd_label, fmt_kc_whole(-receipt["cart_discount_halere"]), width))
+
+    lines.append(dsep)
+    lines.append(_lr("CELKEM K ÚHRADĚ:", fmt_kc_whole(receipt["total_halere"]), width))
+    lines.append(dsep)
+
+    if receipt.get("payment_method") == "cash" and receipt.get("cash_tendered_halere") is not None:
+        lines.append(_lr("Přijato hotově:", fmt_kc_whole(receipt["cash_tendered_halere"]), width))
+        lines.append(_lr("Vráceno:", fmt_kc_whole(receipt.get("cash_change_halere") or 0), width))
+        lines.append(sep)
+
+    lines.append("Rozpis DPH:")
+    lines.append(_lr("Sazba    Základ       DPH", "Celkem", width))
+    for v in receipt.get("vat_summary", []):
+        rate_s = f"{v['vat_rate']:>2}%"
+        net_s = fmt_kc(v["net_halere"]).rjust(10)
+        vat_s = fmt_kc(v["vat_halere"]).rjust(9)
+        gross_s = fmt_kc(v["gross_halere"])
+        lines.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
+
+    lines.append(sep)
+    footer = shop.get("receipt_footer") or ""
+    if footer:
+        lines.append(_center(footer, width))
+    lines.append("")
+    return "\n".join(lines)
+
+
+def format_report_text(
+    title: str,
+    summary: dict[str, Any],
+    shop: dict[str, Any],
+    report_no: str | None = None,
+    period_label: str = "",
+    width: int = 42,
+    is_copy: bool = False,
+) -> str:
+    sep = "-" * width
+    dsep = "=" * width
+    lines: list[str] = []
+
+    if is_copy:
+        lines.append(_center("*** KOPIE UZÁVĚRKY ***", width))
+    lines.append(_center(title.upper(), width))
+    if report_no:
+        lines.append(_center(report_no, width))
+    if shop.get("shop_name"):
+        lines.append(_center(shop["shop_name"], width))
+    if shop.get("shop_ico") or shop.get("shop_dic"):
+        lines.append(_center(f"IČO: {shop.get('shop_ico', '')}  DIČ: {shop.get('shop_dic', '')}".strip(), width))
+    lines.append(sep)
+    lines.append(_lr("Vystaveno:", datetime.now(LOCAL_TZ).strftime("%d.%m.%Y %H:%M:%S"), width))
+    if period_label:
+        lines.append(_lr("Období:", period_label, width))
+    lines.append(sep)
+    lines.append(_lr("Počet prodejů:", str(summary.get("sale_count", 0)), width))
+    lines.append(_lr("Počet storen:", str(summary.get("storno_count", 0)), width))
+    lines.append(_lr("Tržby hotovost:", fmt_kc_whole(summary.get("cash_halere", 0)), width))
+    lines.append(_lr("Tržby karta:", fmt_kc_whole(summary.get("card_halere", 0)), width))
+    if summary.get("discount_total_halere"):
+        lines.append(_lr("Poskytnuté slevy:", fmt_kc_whole(summary.get("discount_total_halere", 0)), width))
+    lines.append(dsep)
+    lines.append(_lr("CELKEM TRŽBA:", fmt_kc_whole(summary.get("total_halere", 0)), width))
+    lines.append(dsep)
+    lines.append("Rozpis DPH:")
+    lines.append(_lr("Sazba    Základ       DPH", "Celkem", width))
+    for v in summary.get("vat_summary", []):
+        rate_s = f"{v['vat_rate']:>2}%"
+        net_s = fmt_kc(v["net_halere"]).rjust(10)
+        vat_s = fmt_kc(v["vat_halere"]).rjust(9)
+        gross_s = fmt_kc(v["gross_halere"])
+        lines.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
+
+    if summary.get("category_summary"):
+        lines.append(sep)
+        lines.append("Podle druhů zboží:")
+        for c in summary["category_summary"]:
+            lines.append(_lr(f"{c['category_name']} ({c['quantity']} ks)", fmt_kc_whole(c["total_halere"]), width))
+
+    lines.append(sep)
+    lines.append("")
+    return "\n".join(lines)
+
+
+def format_test_receipt(shop: dict[str, Any], width: int = 42) -> str:
+    sep = "-" * width
+    lines = [
+        _center("*** TESTOVACÍ TISK ***", width),
+        _center(shop.get("shop_name", "Květinářství"), width),
+        sep,
+        _lr("Čas:", datetime.now(LOCAL_TZ).strftime("%d.%m.%Y %H:%M:%S"), width),
+        _lr("Šířka řádku:", f"{width} znaků", width),
+        sep,
+        "Test české diakritiky (CP852):",
+        "Příliš žluťoučký kůň úpěl ďábelské ódy.",
+        "PŘÍLIŠ ŽLUŤOUČKÝ KŮŇ ÚPĚL ĎÁBELSKÉ ÓDY.",
+        "ěščřžýáíéúůďťň ĚŠČŘŽÝÁÍÉÚŮĎŤŇ",
+        sep,
+        _center("Epson TM-T88V + Virtuos C410", width),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+@dataclass
+class PrintResult:
+    driver: str
+    status: str  # "ok" | "mock" | "error"
+    preview_text: str
+    drawer_opened: bool = False
+    error_message: str | None = None
+
+
+class PrinterService:
+    """Sjednocený přístup k tiskárně a pokladní zásuvce."""
+
+    @staticmethod
+    def _build_escpos_bytes(text: str, codepage: str = "cp852", open_drawer: bool = False, drawer_pin: int = 0) -> bytes:
+        chunks = [CMD_INIT, CMD_CODEPAGE_PC852, CMD_ALIGN_LEFT]
+        for line in text.splitlines():
+            encoded = (line + "\n").encode(codepage, errors="replace")
+            if line.startswith("CELKEM "):
+                chunks.extend([CMD_BOLD_ON, CMD_DOUBLE_H_ON, encoded, CMD_NORMAL_SIZE, CMD_BOLD_OFF])
+            else:
+                chunks.append(encoded)
+        chunks.append(b"\n\n")
+        chunks.append(CMD_CUT_PARTIAL)
+        if open_drawer:
+            pin_byte = b"\x00" if drawer_pin == 0 else b"\x01"
+            chunks.append(ESC + b"p" + pin_byte + b"\x19\xfa")
+        return b"".join(chunks)
+
+    @staticmethod
+    def _build_drawer_pulse(drawer_pin: int = 0) -> bytes:
+        pin_byte = b"\x00" if drawer_pin == 0 else b"\x01"
+        return CMD_INIT + ESC + b"p" + pin_byte + b"\x19\xfa"
+
+    def print_text(self, text: str, settings: dict[str, Any], open_drawer: bool = False) -> PrintResult:
+        mode = settings.get("printer_mode", "mock")
+        if mode == "mock":
+            return PrintResult(
+                driver="mock",
+                status="mock",
+                preview_text=text,
+                drawer_opened=open_drawer,
+                error_message=None,
+            )
+
+        device = settings.get("printer_device", "/dev/usb/lp0")
+        codepage = settings.get("printer_codepage", "cp852")
+        drawer_pin = int(settings.get("drawer_pin", 0))
+        payload = self._build_escpos_bytes(text, codepage=codepage, open_drawer=open_drawer, drawer_pin=drawer_pin)
+        try:
+            dev_path = Path(device)
+            with dev_path.open("wb") as fh:
+                fh.write(payload)
+                fh.flush()
+            return PrintResult(
+                driver="epson_usb",
+                status="ok",
+                preview_text=text,
+                drawer_opened=open_drawer,
+                error_message=None,
+            )
+        except Exception as exc:
+            return PrintResult(
+                driver="epson_usb",
+                status="error",
+                preview_text=text,
+                drawer_opened=False,
+                error_message=str(exc),
+            )
+
+    def open_drawer(self, settings: dict[str, Any]) -> PrintResult:
+        mode = settings.get("printer_mode", "mock")
+        if mode == "mock":
+            return PrintResult(
+                driver="mock",
+                status="mock",
+                preview_text="[MOCK] Impulz pro otevření pokladní zásuvky (Virtuos C410)",
+                drawer_opened=True,
+                error_message=None,
+            )
+
+        device = settings.get("printer_device", "/dev/usb/lp0")
+        drawer_pin = int(settings.get("drawer_pin", 0))
+        payload = self._build_drawer_pulse(drawer_pin=drawer_pin)
+        try:
+            with Path(device).open("wb") as fh:
+                fh.write(payload)
+                fh.flush()
+            return PrintResult(
+                driver="epson_usb",
+                status="ok",
+                preview_text="Pokladní zásuvka otevřena.",
+                drawer_opened=True,
+                error_message=None,
+            )
+        except Exception as exc:
+            return PrintResult(
+                driver="epson_usb",
+                status="error",
+                preview_text="",
+                drawer_opened=False,
+                error_message=str(exc),
+            )

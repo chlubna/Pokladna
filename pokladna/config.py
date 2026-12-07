@@ -1,0 +1,46 @@
+"""Konfigurace cest a výchozích hodnot aplikace Pokladna."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+BASE_DIR = Path(os.environ.get("POKLADNA_BASE_DIR", "/opt/pokladna"))
+APP_DIR = Path(os.environ.get("POKLADNA_APP_DIR", str(Path(__file__).resolve().parent.parent)))
+DATA_DIR = Path(os.environ.get("POKLADNA_DATA_DIR", str(BASE_DIR / "data")))
+BACKUP_DIR = Path(os.environ.get("POKLADNA_BACKUP_DIR", str(BASE_DIR / "backups")))
+CONFIG_DIR = Path(os.environ.get("POKLADNA_CONFIG_DIR", str(BASE_DIR / "config")))
+LOG_DIR = Path(os.environ.get("POKLADNA_LOG_DIR", str(BASE_DIR / "logs")))
+
+DB_PATH = Path(os.environ.get("POKLADNA_DB_PATH", str(DATA_DIR / "pokladna.db")))
+LOCAL_TZ = ZoneInfo("Europe/Prague")
+
+ALLOWED_VAT_RATES = (21, 12, 0)
+DEFAULT_PIN = "1234"
+BACKUP_RETENTION_DAYS = int(os.environ.get("POKLADNA_BACKUP_RETENTION_DAYS", "90"))
+
+DEFAULT_CATEGORIES = [
+    {"id": 1, "name": "Řezané květiny", "vat_rate": 21, "color": "#1F5C43", "sort_order": 1},
+    {"id": 2, "name": "Pokojové rostliny", "vat_rate": 12, "color": "#2E7D32", "sort_order": 2},
+    {"id": 3, "name": "Dekorace a vazby", "vat_rate": 21, "color": "#8C4A32", "sort_order": 3},
+    {"id": 4, "name": "Ostatní zboží", "vat_rate": 21, "color": "#4A5568", "sort_order": 4},
+]
+
+DEFAULT_SETTINGS = {
+    "shop_name": "Květinářství",
+    "shop_premise": "Provozovna 1",
+    "shop_address": "Ulice 123, 100 00 Město",
+    "shop_ico": "00000000",
+    "shop_dic": "CZ00000000",
+    "receipt_footer": "Děkujeme za Váš nákup!",
+    "printer_mode": "mock",  # "mock" | "epson_usb"
+    "printer_device": "/dev/usb/lp0",
+    "printer_codepage": "cp852",
+    "printer_width": "42",
+    "drawer_pin": "0",
+    "pin_protect_settings": "1",
+    "pin_protect_storno": "1",
+    "pin_protect_zreport": "0",
+    "receipt_prefix": "",
+}

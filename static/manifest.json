@@ -1,0 +1,16 @@
+{
+  "name": "Pokladna – Květinářství",
+  "short_name": "Pokladna",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#f4f6f4",
+  "theme_color": "#1f5c43",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

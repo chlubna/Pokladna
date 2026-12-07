@@ -1,0 +1,10 @@
+[Unit]
+Description=Pokladna - online záloha SQLite databáze
+
+[Service]
+Type=oneshot
+User=pokladna
+Group=pokladna
+WorkingDirectory=/opt/pokladna/app
+Environment=POKLADNA_BASE_DIR=/opt/pokladna
+ExecStart=/opt/pokladna/venv/bin/python /opt/pokladna/app/scripts/backup_db.py
