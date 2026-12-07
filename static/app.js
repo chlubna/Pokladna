@@ -492,7 +492,6 @@ function applyDiscount(clear = false) {
 /* ==================== PLATBA HOTOVĚ & KARTOU ==================== */
 
 function setPayButtonsDisabled(disabled) {
-  $("#btn-cash-exact").disabled = disabled;
   $("#btn-cash-confirm").disabled = disabled;
   $("#btn-card-confirm").disabled = disabled;
 }
@@ -502,8 +501,9 @@ function openCashModal() {
   const { finalKc } = computeCartPreview();
   state.cashTenderedStr = "";
   setPayButtonsDisabled(false);
-  $("#cash-due").textContent = `${finalKc.toLocaleString("cs-CZ")} Kč`;
-  $("#btn-cash-exact").textContent = `Přesně — Zaplatit ${finalKc.toLocaleString("cs-CZ")} Kč`;
+  const dueText = `${finalKc.toLocaleString("cs-CZ")} Kč`;
+  $("#cash-due").textContent = dueText;
+  $("#cash-due-big").textContent = dueText;
   renderCashModal();
   $("#modal-cash").classList.remove("hidden");
 }
@@ -1027,10 +1027,6 @@ function wireEvents() {
 
   // Platba hotově
   $("#btn-pay-cash").onclick = openCashModal;
-  $("#btn-cash-exact").onclick = () => {
-    const { finalKc } = computeCartPreview();
-    submitSale("cash", finalKc);
-  };
   $$(".bill-btn[data-bill]").forEach((b) => {
     b.onclick = () => {
       state.cashTenderedStr = b.dataset.bill;

@@ -9,7 +9,7 @@
   <title>Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body>
   <div class="app-shell">
@@ -382,7 +382,10 @@
         </div>
 
         <div class="cash-modal-right">
-          <button id="btn-cash-exact" class="btn-cash-exact">Přesně — Zaplatit 0 Kč</button>
+          <div class="cash-due-info">
+            <span>K úhradě</span>
+            <strong id="cash-due-big">0 Kč</strong>
+          </div>
           <button id="btn-cash-confirm" class="btn-primary btn-cash-confirm-tall">Dokončit platbu hotově<br /><small>tisk + otevřít šuplík</small></button>
         </div>
       </div>
@@ -391,16 +394,19 @@
 
   <!-- MODAL: Platba kartou -->
   <div id="modal-card" class="modal hidden">
-    <div class="modal-card modal-sm">
+    <div class="modal-card modal-card-pay">
       <div class="modal-head">
         <h3>Platba kartou</h3>
         <button class="modal-close" data-close="modal-card">✕</button>
       </div>
-      <div class="card-pay-amount" id="card-due">0 Kč</div>
-      <p class="muted-note">Zadejte částku na platebním terminálu a po schválení platbu potvrďte. (Napojení na terminál doplníme později.)</p>
-      <div class="modal-actions">
-        <button class="btn-secondary" data-close="modal-card">Zrušit</button>
-        <button id="btn-card-confirm" class="btn-primary btn-card-go">Potvrdit platbu kartou</button>
+      <div class="card-due-info">
+        <span>K úhradě kartou</span>
+        <strong id="card-due">0 Kč</strong>
+      </div>
+      <p class="muted-note">Zadejte částku na platebním terminálu a po schválení platbu potvrďte.</p>
+      <div class="card-pay-actions">
+        <button class="btn-secondary btn-card-cancel" data-close="modal-card">Zrušit</button>
+        <button id="btn-card-confirm" class="btn-primary btn-card-confirm-tall">Potvrdit platbu kartou<br /><small>uložit + vytisknout účtenku</small></button>
       </div>
     </div>
   </div>
@@ -493,6 +499,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=6"></script>
+  <script src="/static/app.js?v=7"></script>
 </body>
 </html>
