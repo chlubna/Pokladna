@@ -34,6 +34,7 @@ class ReceiptItemIn(BaseModel):
     unit_price_kc: int = Field(..., ge=1, le=9_999_999)
     discount_type: Literal["none", "percent", "amount"] = "none"
     discount_value: int = Field(0, ge=0)
+    custom_name: str | None = Field(None, max_length=80)
 
 
 class CreateReceiptIn(BaseModel):

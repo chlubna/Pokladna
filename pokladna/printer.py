@@ -111,7 +111,8 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
     lines.append(sep)
 
     for it in receipt.get("items", []):
-        name = f"{it['category_name']} ({it['vat_rate']}%)"
+        label = (it.get("custom_name") or "").strip() or it["category_name"]
+        name = f"{label} ({it['vat_rate']}%)"
         total_str = fmt_kc_whole(it["total_halere"])
         lines.append(_lr(name, total_str, width))
         if abs(int(it["quantity"])) != 1 or int(it["discount_halere"]) != 0:

@@ -9,7 +9,7 @@
   <title>Květinářství – Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=20" />
+  <link rel="stylesheet" href="/static/styles.css?v=21" />
 </head>
 <body>
   <div class="app-shell">
@@ -499,6 +499,26 @@
     </div>
   </div>
 
+  <!-- MODAL: Úprava názvu / poznámky položky v košíku -->
+  <div id="modal-edit-item" class="modal hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3>Upravit název položky</h3>
+        <button class="modal-close" data-close="modal-edit-item">✕</button>
+      </div>
+      <p id="edit-item-meta" class="muted-note"></p>
+      <label class="field-stack">
+        <span>Název / poznámka na účtence</span>
+        <input id="edit-item-name" type="text" maxlength="80" placeholder="Např. Kytice růží, Smuteční vazba…" />
+      </label>
+      <div class="modal-actions">
+        <button id="btn-edit-item-reset" class="pos-btn btn-secondary">Výchozí</button>
+        <button class="pos-btn btn-secondary" data-close="modal-edit-item">Zrušit</button>
+        <button id="btn-edit-item-save" class="pos-btn btn-primary">Uložit</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: Náhled účtenky / uzávěrky + Storno / Kopie -->
   <div id="modal-preview" class="modal hidden">
     <div class="modal-card modal-preview-card">
@@ -572,6 +592,6 @@
     <div class="screensaver-hint">Potažením prstu probudíte pokladnu</div>
   </div>
 
-  <script src="/static/app.js?v=20"></script>
+  <script src="/static/app.js?v=21"></script>
 </body>
 </html>

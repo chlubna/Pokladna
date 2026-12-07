@@ -25,6 +25,7 @@ const state = {
   zKindFilter: "ALL",
   zReportsCache: [],
   stornoReceiptId: null,
+  editItemIdx: null,
   // Spořič obrazovky
   idleTimer: null,
   screensaverActive: false,
@@ -443,6 +444,7 @@ function addEntryToCart(category) {
   state.cart.push({
     category_id: category.id,
     category_name: category.name,
+    custom_name: "",
     vat_rate: category.vat_rate,
     quantity: qty,
     unit_price_kc: num,
@@ -495,17 +497,22 @@ function renderCart() {
       const lt = calc.lineTotals[idx];
       const catObj = state.categories.find((c) => c.id === item.category_id);
       const t = getCategoryTheme(catObj?.color);
+      const displayName = (item.custom_name || "").trim() || item.category_name;
+      const catNote = item.custom_name && item.custom_name !== item.category_name
+        ? ` • ${escapeHtml(item.category_name)}`
+        : "";
       const row = document.createElement("div");
       row.className = "cart-item";
+      row.dataset.idx = idx;
       row.innerHTML = `
         <div class="cart-item-info">
           <div class="cart-item-title">
             <span class="cart-item-idx">#${idx + 1}</span>
-            <span>${escapeHtml(item.category_name)}</span>
+            <span>${escapeHtml(displayName)}</span>
             <span class="vat-tag" style="background:${t.badgeBg};color:${t.badgeText};border-color:${t.border};">${item.vat_rate}%</span>
           </div>
           <div class="cart-item-sub">
-            ${item.quantity} ks × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč • DPH ${item.vat_rate} %
+            ${item.quantity} ks × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč • DPH ${item.vat_rate} %${catNote}
           </div>
         </div>
         <div class="cart-item-right">
@@ -581,6 +588,7 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
       category_id: it.category_id,
       quantity: it.quantity,
       unit_price_kc: it.unit_price_kc,
+      custom_name: (it.custom_name || "").trim() || null,
     })),
     payment_method: paymentMethod,
     cash_tendered_kc: cashTenderedKc,
@@ -1129,16 +1137,53 @@ function wireEvents() {
   // Numpad
   $$(".num-btn").forEach((b) => (b.onclick = () => handleCalcKey(b.dataset.key)));
 
-  // Košík item akce
+  // Košík item akce (klepnutí na × smaže, klepnutí na řádek upraví název/poznámku)
   $("#cart-items").addEventListener("click", (e) => {
-    const btn = e.target.closest(".item-act-btn");
-    if (!btn) return;
-    const idx = parseInt(btn.dataset.idx, 10);
-    if (btn.dataset.act === "del") {
-      state.cart.splice(idx, 1);
-      if (state.cart.length === 0) state.cartRequestId = null;
-      renderCart();
+    const delBtn = e.target.closest(".item-act-btn");
+    if (delBtn) {
+      const idx = parseInt(delBtn.dataset.idx, 10);
+      if (delBtn.dataset.act === "del") {
+        state.cart.splice(idx, 1);
+        if (state.cart.length === 0) state.cartRequestId = null;
+        renderCart();
+      }
+      return;
     }
+    const row = e.target.closest(".cart-item");
+    if (!row) return;
+    const idx = parseInt(row.dataset.idx, 10);
+    const item = state.cart[idx];
+    if (!item) return;
+    state.editItemIdx = idx;
+    $("#edit-item-meta").textContent = `Kategorie: ${item.category_name} (DPH ${item.vat_rate} %) • ${item.quantity} × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč`;
+    $("#edit-item-name").value = (item.custom_name || "").trim() || item.category_name;
+    $("#modal-edit-item").classList.remove("hidden");
+    setTimeout(() => {
+      const inp = $("#edit-item-name");
+      inp.focus();
+      inp.select();
+    }, 60);
+  });
+
+  $("#btn-edit-item-reset").onclick = () => {
+    const item = state.cart[state.editItemIdx];
+    if (!item) return;
+    item.custom_name = "";
+    closeModal("modal-edit-item");
+    renderCart();
+  };
+
+  $("#btn-edit-item-save").onclick = () => {
+    const item = state.cart[state.editItemIdx];
+    if (!item) return;
+    const val = $("#edit-item-name").value.trim();
+    item.custom_name = val && val !== item.category_name ? val : "";
+    closeModal("modal-edit-item");
+    renderCart();
+  };
+
+  $("#edit-item-name").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("#btn-edit-item-save").click();
   });
 
   $("#btn-clear-cart").onclick = () => {

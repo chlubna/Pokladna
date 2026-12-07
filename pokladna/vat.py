@@ -55,6 +55,7 @@ class ComputedItem:
     total_halere: int
     net_halere: int
     vat_halere: int
+    custom_name: str | None = None
 
 
 @dataclass
@@ -158,6 +159,7 @@ def compute_receipt(
                 "discount_value": d_val,
                 "discount_halere": kc_to_halere(d_kc),
                 "after_item_kc": after_item_kc,
+                "custom_name": (str(item.get("custom_name") or "").strip() or None),
             }
         )
 
@@ -206,6 +208,7 @@ def compute_receipt(
                 total_halere=total_h,
                 net_halere=net_h,
                 vat_halere=vat_h,
+                custom_name=s["custom_name"],
             )
         )
         gross_by_rate[s["vat_rate"]] = gross_by_rate.get(s["vat_rate"], 0) + total_h

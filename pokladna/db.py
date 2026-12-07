@@ -94,7 +94,8 @@ CREATE TABLE IF NOT EXISTS receipt_items (
     cart_discount_share_halere INTEGER NOT NULL DEFAULT 0,
     total_halere INTEGER NOT NULL,
     net_halere INTEGER NOT NULL,
-    vat_halere INTEGER NOT NULL
+    vat_halere INTEGER NOT NULL,
+    custom_name TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_receipt_items_receipt_id
@@ -315,6 +316,10 @@ class Database:
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_z_reports_kind_period "
                 "ON z_reports(report_kind, period_key) WHERE period_key IS NOT NULL;"
             )
+            # Bezpečná migrace pro receipt_items (custom_name)
+            ri_cols = {r["name"] for r in conn.execute("PRAGMA table_info(receipt_items)").fetchall()}
+            if "custom_name" not in ri_cols:
+                conn.execute("ALTER TABLE receipt_items ADD COLUMN custom_name TEXT;")
         finally:
             conn.close()
 
@@ -565,6 +570,8 @@ class Database:
                 if cid not in cats:
                     raise ValueError(f"Neznámá kategorie zboží: {cid}")
                 cat = cats[cid]
+                raw_custom = str(item.get("custom_name") or "").strip()
+                custom_name = raw_custom if (raw_custom and raw_custom != cat["name"]) else None
                 enriched_items.append(
                     {
                         "category_id": cid,
@@ -574,6 +581,7 @@ class Database:
                         "unit_price_kc": int(item["unit_price_kc"]),
                         "discount_type": item.get("discount_type", "none"),
                         "discount_value": int(item.get("discount_value", 0)),
+                        "custom_name": custom_name,
                     }
                 )
 
@@ -675,8 +683,8 @@ class Database:
                         receipt_id, category_id, category_name, vat_rate,
                         quantity, unit_price_halere, subtotal_halere,
                         discount_type, discount_value, discount_halere,
-                        cart_discount_share_halere, total_halere, net_halere, vat_halere
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        cart_discount_share_halere, total_halere, net_halere, vat_halere, custom_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         receipt_id,
@@ -693,6 +701,7 @@ class Database:
                         it.total_halere,
                         it.net_halere,
                         it.vat_halere,
+                        it.custom_name,
                     ),
                 )
 
@@ -808,8 +817,8 @@ class Database:
                         receipt_id, category_id, category_name, vat_rate,
                         quantity, unit_price_halere, subtotal_halere,
                         discount_type, discount_value, discount_halere,
-                        cart_discount_share_halere, total_halere, net_halere, vat_halere
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        cart_discount_share_halere, total_halere, net_halere, vat_halere, custom_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         storno_id,
@@ -826,6 +835,7 @@ class Database:
                         -it["total_halere"],
                         -it["net_halere"],
                         -it["vat_halere"],
+                        it["custom_name"],
                     ),
                 )
 
@@ -934,7 +944,7 @@ class Database:
                    s.id AS storno_by_id, s.receipt_no AS storno_by_no,
                    orig.receipt_no AS storno_of_no,
                    (SELECT COUNT(*) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_count,
-                   (SELECT GROUP_CONCAT(ri.category_name, ', ') FROM receipt_items ri WHERE ri.receipt_id = r.id) AS items_preview
+                   (SELECT GROUP_CONCAT(COALESCE(NULLIF(ri.custom_name, ''), ri.category_name), ', ') FROM receipt_items ri WHERE ri.receipt_id = r.id) AS items_preview
             FROM receipts r
             LEFT JOIN receipts s ON s.storno_of_id = r.id
             LEFT JOIN receipts orig ON orig.id = r.storno_of_id
