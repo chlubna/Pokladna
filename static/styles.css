@@ -322,7 +322,7 @@ html, body {
 }
 
 .num-zero {
-  grid-column: span 2;
+  grid-column: span 3;
 }
 
 .num-fn {
