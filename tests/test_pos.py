@@ -158,3 +158,17 @@ def test_full_sale_storno_immutability_and_reports(client):
     res_bk = tc.post("/api/backups/create", headers={"X-POS-PIN": "1234"})
     assert res_bk.status_code == 200
     assert Path(res_bk.json()["backup"]["path"]).exists()
+
+    # 10. Idempotence (ochrana proti dvojkliku se stejným client_request_id)
+    idem_payload = {
+        "items": [{"category_id": 1, "quantity": 1, "unit_price_kc": 100}],
+        "payment_method": "cash",
+        "client_request_id": "test-double-tap-001",
+    }
+    first = tc.post("/api/receipts", json=idem_payload)
+    second = tc.post("/api/receipts", json=idem_payload)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["id"] == second.json()["id"]
+    assert first.json()["receipt_no"] == second.json()["receipt_no"]
+    assert second.json().get("duplicate_ignored") is True

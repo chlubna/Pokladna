@@ -40,6 +40,7 @@ class CreateReceiptIn(BaseModel):
     cart_discount_value: int = Field(0, ge=0)
     cash_tendered_kc: int | None = Field(None, ge=0)
     terminal_ref: str | None = None
+    client_request_id: str | None = Field(None, max_length=64)
 
 
 class StornoIn(BaseModel):
@@ -135,37 +136,48 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
     @app.post("/api/receipts")
     def create_receipt(body: CreateReceiptIn) -> dict[str, Any]:
         try:
-            receipt = database.create_sale_receipt(
+            receipt, created = database.create_sale_receipt(
                 items_input=[it.model_dump() for it in body.items],
                 payment_method=body.payment_method,
                 cart_discount_type=body.cart_discount_type,
                 cart_discount_value=body.cart_discount_value,
                 cash_tendered_kc=body.cash_tendered_kc,
                 terminal_ref=body.terminal_ref,
+                client_request_id=body.client_request_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         settings = database.get_public_settings()
         preview = format_receipt_text(receipt, width=settings["printer_width"], is_copy=False)
-        open_drawer = receipt["payment_method"] == "cash"
-        pr = printer_svc.print_text(preview, settings, open_drawer=open_drawer)
-        database.log_print(
-            doc_kind="RECEIPT",
-            ref_id=receipt["id"],
-            is_copy=False,
-            driver=pr.driver,
-            status=pr.status,
-            preview_text=preview,
-            error_message=pr.error_message,
-        )
         receipt["preview_text"] = preview
-        receipt["print_result"] = {
-            "driver": pr.driver,
-            "status": pr.status,
-            "drawer_opened": pr.drawer_opened,
-            "error_message": pr.error_message,
-        }
+
+        if created:
+            open_drawer = receipt["payment_method"] == "cash"
+            pr = printer_svc.print_text(preview, settings, open_drawer=open_drawer)
+            database.log_print(
+                doc_kind="RECEIPT",
+                ref_id=receipt["id"],
+                is_copy=False,
+                driver=pr.driver,
+                status=pr.status,
+                preview_text=preview,
+                error_message=pr.error_message,
+            )
+            receipt["print_result"] = {
+                "driver": pr.driver,
+                "status": pr.status,
+                "drawer_opened": pr.drawer_opened,
+                "error_message": pr.error_message,
+            }
+        else:
+            receipt["duplicate_ignored"] = True
+            receipt["print_result"] = {
+                "driver": settings.get("printer_mode", "mock"),
+                "status": "duplicate_ignored",
+                "drawer_opened": False,
+                "error_message": None,
+            }
         return receipt
 
     @app.get("/api/receipts")

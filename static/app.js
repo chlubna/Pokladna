@@ -10,6 +10,10 @@ const state = {
   // Košík
   cart: [],             // [{ category_id, category_name, vat_rate, quantity, unit_price_kc, discount_type, discount_value }]
   cartDiscount: { type: "none", value: 0 },
+  cartRequestId: null,  // idempotency klíč pro aktuální košík
+  isSubmittingSale: false,
+  isSubmittingStorno: false,
+  isSubmittingZ: false,
   // Cash modal
   cashTenderedStr: "",
   // Discount modal target: "cart" nebo index položky
@@ -280,6 +284,13 @@ function handleCalcKey(key) {
   renderCalc();
 }
 
+function newRequestId() {
+  if (window.crypto && typeof window.crypto.randomUUID === "function") {
+    return window.crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function addEntryToCart(category) {
   const num = parseInt(state.calcInput || "0", 10);
   if (num <= 0) {
@@ -289,6 +300,9 @@ function addEntryToCart(category) {
     return;
   }
   const qty = state.calcQty !== null ? state.calcQty : 1;
+  if (!state.cartRequestId) {
+    state.cartRequestId = newRequestId();
+  }
   state.cart.push({
     category_id: category.id,
     category_name: category.name,
@@ -477,9 +491,17 @@ function applyDiscount(clear = false) {
 
 /* ==================== PLATBA HOTOVĚ & KARTOU ==================== */
 
+function setPayButtonsDisabled(disabled) {
+  $("#btn-cash-exact").disabled = disabled;
+  $("#btn-cash-confirm").disabled = disabled;
+  $("#btn-card-confirm").disabled = disabled;
+}
+
 function openCashModal() {
+  if (state.isSubmittingSale || state.cart.length === 0) return;
   const { finalKc } = computeCartPreview();
   state.cashTenderedStr = "";
+  setPayButtonsDisabled(false);
   $("#cash-due").textContent = `${finalKc.toLocaleString("cs-CZ")} Kč`;
   $("#btn-cash-exact").textContent = `Přesně — Zaplatit ${finalKc.toLocaleString("cs-CZ")} Kč`;
   renderCashModal();
@@ -497,10 +519,20 @@ function renderCashModal() {
       : change >= 0
       ? `${change.toLocaleString("cs-CZ")} Kč`
       : `chybí ${Math.abs(change).toLocaleString("cs-CZ")} Kč`;
-  $("#btn-cash-confirm").disabled = tendered > 0 && tendered < finalKc;
+  $("#btn-cash-confirm").disabled = state.isSubmittingSale || (tendered > 0 && tendered < finalKc);
 }
 
 async function submitSale(paymentMethod, cashTenderedKc = null) {
+  if (state.isSubmittingSale || state.cart.length === 0) return;
+  state.isSubmittingSale = true;
+  setPayButtonsDisabled(true);
+  closeModal("modal-cash");
+  closeModal("modal-card");
+
+  if (!state.cartRequestId) {
+    state.cartRequestId = newRequestId();
+  }
+
   const payload = {
     items: state.cart.map((it) => ({
       category_id: it.category_id,
@@ -513,6 +545,7 @@ async function submitSale(paymentMethod, cashTenderedKc = null) {
     cart_discount_type: state.cartDiscount.type,
     cart_discount_value: state.cartDiscount.value,
     cash_tendered_kc: cashTenderedKc,
+    client_request_id: state.cartRequestId,
   };
 
   try {
@@ -521,10 +554,9 @@ async function submitSale(paymentMethod, cashTenderedKc = null) {
       body: JSON.stringify(payload),
     });
 
-    closeModal("modal-cash");
-    closeModal("modal-card");
     state.cart = [];
     state.cartDiscount = { type: "none", value: 0 };
+    state.cartRequestId = null;
     renderCart();
 
     const changeNote =
@@ -544,6 +576,9 @@ async function submitSale(paymentMethod, cashTenderedKc = null) {
     });
   } catch (err) {
     showToast(err.message, { error: true });
+  } finally {
+    state.isSubmittingSale = false;
+    setPayButtonsDisabled(false);
   }
 }
 
@@ -601,6 +636,7 @@ function openStornoModal(receipt) {
 }
 
 async function confirmStorno() {
+  if (state.isSubmittingStorno) return;
   const id = state.stornoReceiptId;
   const reason = $("#storno-reason").value.trim();
   let pin = state.unlockedPin;
@@ -613,6 +649,7 @@ async function confirmStorno() {
     closeModal("modal-storno");
   }
 
+  state.isSubmittingStorno = true;
   try {
     const storno = await api(`/api/receipts/${id}/storno`, {
       method: "POST",
@@ -628,6 +665,8 @@ async function confirmStorno() {
     }
   } catch (err) {
     showToast(err.message, { error: true });
+  } finally {
+    state.isSubmittingStorno = false;
   }
 }
 
@@ -961,6 +1000,7 @@ function wireEvents() {
   $("#btn-clear-cart").onclick = () => {
     state.cart = [];
     state.cartDiscount = { type: "none", value: 0 };
+    state.cartRequestId = null;
     renderCart();
   };
 
@@ -1024,6 +1064,8 @@ function wireEvents() {
 
   // Platba kartou
   $("#btn-pay-card").onclick = () => {
+    if (state.isSubmittingSale || state.cart.length === 0) return;
+    setPayButtonsDisabled(false);
     const { finalKc } = computeCartPreview();
     $("#card-due").textContent = `${finalKc.toLocaleString("cs-CZ")} Kč`;
     $("#modal-card").classList.remove("hidden");

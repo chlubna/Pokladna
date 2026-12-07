@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS receipts (
     cash_tendered_halere INTEGER,
     cash_change_halere INTEGER,
     shop_snapshot_json TEXT NOT NULL,
-    payload_sha256 TEXT NOT NULL
+    payload_sha256 TEXT NOT NULL,
+    client_request_id TEXT
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_storno_of
@@ -294,6 +295,14 @@ class Database:
         conn = self.connect()
         try:
             conn.executescript(SCHEMA_SQL)
+            # Bezpečná migrace pro existující databázi bez client_request_id
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(receipts)").fetchall()}
+            if "client_request_id" not in cols:
+                conn.execute("ALTER TABLE receipts ADD COLUMN client_request_id TEXT;")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_client_req "
+                "ON receipts(client_request_id) WHERE client_request_id IS NOT NULL;"
+            )
         finally:
             conn.close()
 
@@ -498,11 +507,21 @@ class Database:
         cart_discount_value: int = 0,
         cash_tendered_kc: int | None = None,
         terminal_ref: str | None = None,
-    ) -> dict[str, Any]:
+        client_request_id: str | None = None,
+    ) -> tuple[dict[str, Any], bool]:
         if payment_method not in ("cash", "card"):
             raise ValueError("Neplatný způsob platby.")
 
+        clean_req_id = (client_request_id or "").strip() or None
+
         with self.transaction() as conn:
+            if clean_req_id:
+                existing = conn.execute(
+                    "SELECT id FROM receipts WHERE client_request_id = ?",
+                    (clean_req_id,),
+                ).fetchone()
+                if existing:
+                    return self.get_receipt(int(existing["id"])), False
             cats = {
                 r["id"]: dict(r)
                 for r in conn.execute("SELECT id, name, vat_rate FROM categories").fetchall()
@@ -587,8 +606,8 @@ class Database:
                     cart_discount_type, cart_discount_value, cart_discount_halere,
                     total_discount_halere, total_halere, net_total_halere, vat_total_halere,
                     cash_tendered_halere, cash_change_halere,
-                    shop_snapshot_json, payload_sha256
-                ) VALUES (?, 'SALE', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    shop_snapshot_json, payload_sha256, client_request_id
+                ) VALUES (?, 'SALE', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     receipt_no,
@@ -611,6 +630,7 @@ class Database:
                     cash_change_h,
                     json.dumps(shop_snapshot, ensure_ascii=False),
                     payload_sha256,
+                    clean_req_id,
                 ),
             )
             receipt_id = int(cur.lastrowid)
@@ -667,7 +687,7 @@ class Database:
                 ref_id=receipt_id,
             )
 
-        return self.get_receipt(receipt_id)
+        return self.get_receipt(receipt_id), True
 
     def create_storno_receipt(self, original_receipt_id: int, reason: str = "") -> dict[str, Any]:
         clean_reason = reason.strip() or "Storno dokladu"
