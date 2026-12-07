@@ -942,7 +942,7 @@ function renderZReportsTable() {
   }
 }
 
-function openSimplePreviewModal(title, text, onReprint = null, onEmail = null) {
+function openSimplePreviewModal(title, text, onReprint = null, onEmail = null, reprintLabel = "Tisk kopie") {
   $("#preview-title").textContent = title;
   $("#preview-paper").textContent = text;
   const actions = $("#preview-actions");
@@ -957,7 +957,7 @@ function openSimplePreviewModal(title, text, onReprint = null, onEmail = null) {
   if (onReprint) {
     const b = document.createElement("button");
     b.className = "pos-btn btn-secondary";
-    b.textContent = "Tisk kopie";
+    b.textContent = reprintLabel;
     b.onclick = onReprint;
     actions.appendChild(b);
   }
@@ -1266,8 +1266,31 @@ function wireEvents() {
       if ($("#rep-date-from").value) params.set("date_from", $("#rep-date-from").value);
       if ($("#rep-date-to").value) params.set("date_to", $("#rep-date-to").value);
     }
-    const res = await api(`/api/reports/x/print?${params.toString()}`, { method: "POST" });
-    openSimplePreviewModal("Průběžná X-uzávěrka", res.preview_text);
+    const qs = params.toString();
+    const summary = await api(`/api/reports/summary?${qs}`);
+    const modalTitle =
+      state.reportMode === "open_shift"
+        ? "Průběžná X-uzávěrka"
+        : `Přehled tržeb (${summary.period_label})`;
+    openSimplePreviewModal(
+      modalTitle,
+      summary.preview_text,
+      async () => {
+        try {
+          const res = await api(`/api/reports/x/print?${qs}`, { method: "POST" });
+          showToast(
+            res.status === "error"
+              ? `Chyba tisku: ${res.error_message}`
+              : "Přehled odeslán na tiskárnu",
+            { error: res.status === "error" }
+          );
+        } catch (err) {
+          showToast(err.message, { error: true });
+        }
+      },
+      null,
+      "Vytisknout"
+    );
   };
 
   $("#btn-export-rep-csv").onclick = () => {
