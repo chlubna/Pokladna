@@ -1,0 +1,10 @@
+[Unit]
+Description=Pokladna - spouštěč půlnočních denních a měsíčních uzávěrek
+
+[Timer]
+OnCalendar=*-*-* 00:05:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

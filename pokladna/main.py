@@ -382,11 +382,14 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         settings = database.get_public_settings()
+        is_monthly = z.get("report_kind") == "MONTHLY"
+        period_lbl = z.get("period_key") or ""
         z["preview_text"] = format_report_text(
-            title="Denní Z-uzávěrka",
+            title="Měsíční Z-uzávěrka" if is_monthly else "Denní Z-uzávěrka",
             summary=z,
             shop=settings,
             report_no=z["report_no"],
+            period_label=period_lbl,
             width=settings["printer_width"],
         )
         return z
@@ -398,11 +401,14 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         settings = database.get_public_settings()
+        is_monthly = z.get("report_kind") == "MONTHLY"
+        period_lbl = z.get("period_key") or ""
         preview = format_report_text(
-            title="Denní Z-uzávěrka",
+            title="Měsíční Z-uzávěrka" if is_monthly else "Denní Z-uzávěrka",
             summary=z,
             shop=settings,
             report_no=z["report_no"],
+            period_label=period_lbl,
             width=settings["printer_width"],
             is_copy=True,
         )

@@ -128,7 +128,9 @@ CREATE TABLE IF NOT EXISTS z_reports (
     total_halere INTEGER NOT NULL,
     net_total_halere INTEGER NOT NULL,
     vat_total_halere INTEGER NOT NULL,
-    summary_json TEXT NOT NULL
+    summary_json TEXT NOT NULL,
+    report_kind TEXT NOT NULL DEFAULT 'DAILY',
+    period_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS print_log (
@@ -302,6 +304,16 @@ class Database:
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_client_req "
                 "ON receipts(client_request_id) WHERE client_request_id IS NOT NULL;"
+            )
+            # Bezpečná migrace pro z_reports (report_kind, period_key)
+            z_cols = {r["name"] for r in conn.execute("PRAGMA table_info(z_reports)").fetchall()}
+            if "report_kind" not in z_cols:
+                conn.execute("ALTER TABLE z_reports ADD COLUMN report_kind TEXT NOT NULL DEFAULT 'DAILY';")
+            if "period_key" not in z_cols:
+                conn.execute("ALTER TABLE z_reports ADD COLUMN period_key TEXT;")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_z_reports_kind_period "
+                "ON z_reports(report_kind, period_key) WHERE period_key IS NOT NULL;"
             )
         finally:
             conn.close()
@@ -1145,6 +1157,182 @@ class Database:
             )
 
         return self.get_z_report(z_id)
+
+    def create_z_report_for_period(
+        self,
+        report_kind: str,
+        period_key: str,
+        date_from: str,
+        date_to: str,
+        skip_if_empty: bool = True,
+    ) -> dict[str, Any] | None:
+        """Vytvoří neměnnou denní ('DAILY') nebo měsíční ('MONTHLY') uzávěrku za dané období (idempotentně)."""
+        if report_kind not in ("DAILY", "MONTHLY"):
+            raise ValueError("Neplatný typ uzávěrky.")
+
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT id FROM z_reports WHERE report_kind = ? AND period_key = ?",
+                (report_kind, period_key),
+            ).fetchone()
+            if existing:
+                return None
+
+            agg = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS doc_count,
+                    SUM(CASE WHEN doc_type = 'SALE' THEN 1 ELSE 0 END) AS sale_count,
+                    SUM(CASE WHEN doc_type = 'STORNO' THEN 1 ELSE 0 END) AS storno_count,
+                    COALESCE(SUM(CASE WHEN doc_type = 'SALE' THEN total_halere ELSE 0 END), 0) AS sale_total_halere,
+                    COALESCE(SUM(CASE WHEN doc_type = 'STORNO' THEN total_halere ELSE 0 END), 0) AS storno_total_halere,
+                    COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_halere ELSE 0 END), 0) AS cash_halere,
+                    COALESCE(SUM(CASE WHEN payment_method = 'card' THEN total_halere ELSE 0 END), 0) AS card_halere,
+                    COALESCE(SUM(total_halere), 0) AS total_halere,
+                    COALESCE(SUM(net_total_halere), 0) AS net_total_halere,
+                    COALESCE(SUM(vat_total_halere), 0) AS vat_total_halere,
+                    COALESCE(SUM(total_discount_halere), 0) AS discount_total_halere,
+                    MIN(id) AS first_receipt_id,
+                    MAX(id) AS last_receipt_id,
+                    MIN(created_at_utc) AS first_created_utc,
+                    MAX(created_at_utc) AS last_created_utc
+                FROM receipts
+                WHERE business_date >= ? AND business_date <= ?
+                """,
+                (date_from, date_to),
+            ).fetchone()
+
+            if skip_if_empty and int(agg["doc_count"] or 0) == 0:
+                return None
+
+            vat_rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT v.vat_rate,
+                           COALESCE(SUM(v.net_halere), 0) AS net_halere,
+                           COALESCE(SUM(v.vat_halere), 0) AS vat_halere,
+                           COALESCE(SUM(v.gross_halere), 0) AS gross_halere
+                    FROM receipt_vat_summary v
+                    JOIN receipts r ON r.id = v.receipt_id
+                    WHERE r.business_date >= ? AND r.business_date <= ?
+                    GROUP BY v.vat_rate
+                    ORDER BY v.vat_rate DESC
+                    """,
+                    (date_from, date_to),
+                ).fetchall()
+            ]
+            cat_rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT ri.category_id, ri.category_name, ri.vat_rate,
+                           COALESCE(SUM(ri.quantity), 0) AS quantity,
+                           COALESCE(SUM(ri.total_halere), 0) AS total_halere
+                    FROM receipt_items ri
+                    JOIN receipts r ON r.id = ri.receipt_id
+                    WHERE r.business_date >= ? AND r.business_date <= ?
+                    GROUP BY ri.category_id, ri.category_name, ri.vat_rate
+                    ORDER BY ri.category_id ASC
+                    """,
+                    (date_from, date_to),
+                ).fetchall()
+            ]
+
+            utc_now, local_now, _ = now_timestamps()
+            if report_kind == "MONTHLY":
+                report_no = f"ZM-{period_key}"
+            else:
+                report_no = self._next_z_report_no(conn, date_to)
+
+            summary_payload = {
+                "sale_total_halere": int(agg["sale_total_halere"] or 0),
+                "storno_total_halere": int(agg["storno_total_halere"] or 0),
+                "discount_total_halere": int(agg["discount_total_halere"] or 0),
+                "vat_summary": vat_rows,
+                "category_summary": cat_rows,
+                "date_from": date_from,
+                "date_to": date_to,
+                "auto_generated": True,
+            }
+
+            cur = conn.execute(
+                """
+                INSERT INTO z_reports(
+                    report_no, created_at_utc, created_at_local,
+                    period_start_utc, period_end_utc,
+                    first_receipt_id, last_receipt_id,
+                    sale_count, storno_count,
+                    cash_halere, card_halere, total_halere,
+                    net_total_halere, vat_total_halere, summary_json,
+                    report_kind, period_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    report_no,
+                    utc_now,
+                    local_now,
+                    agg["first_created_utc"],
+                    agg["last_created_utc"] or utc_now,
+                    agg["first_receipt_id"],
+                    agg["last_receipt_id"],
+                    int(agg["sale_count"] or 0),
+                    int(agg["storno_count"] or 0),
+                    int(agg["cash_halere"] or 0),
+                    int(agg["card_halere"] or 0),
+                    int(agg["total_halere"] or 0),
+                    int(agg["net_total_halere"] or 0),
+                    int(agg["vat_total_halere"] or 0),
+                    json.dumps(summary_payload, ensure_ascii=False),
+                    report_kind,
+                    period_key,
+                ),
+            )
+            z_id = int(cur.lastrowid)
+            self._log_audit(
+                conn,
+                f"AUTO_{report_kind}_Z_REPORT",
+                {"report_no": report_no, "period_key": period_key, "total_halere": int(agg["total_halere"] or 0)},
+                ref_id=z_id,
+            )
+
+        return self.get_z_report(z_id)
+
+    def run_scheduled_closures(self, today_str: str | None = None) -> dict[str, list[str]]:
+        """Uzavře všechny neuzavřené minulé dny (denní Z) a minulé měsíce (měsíční Z)."""
+        import calendar
+
+        if today_str is None:
+            _, _, today_str = now_timestamps()
+        current_month = today_str[:7]  # YYYY-MM
+
+        with self.read() as conn:
+            past_days = [
+                r["business_date"]
+                for r in conn.execute(
+                    "SELECT DISTINCT business_date FROM receipts WHERE business_date < ? ORDER BY business_date ASC",
+                    (today_str,),
+                ).fetchall()
+            ]
+            past_months = sorted({d[:7] for d in past_days if d[:7] < current_month})
+
+        created_daily: list[str] = []
+        for day in past_days:
+            z = self.create_z_report_for_period("DAILY", day, day, day, skip_if_empty=True)
+            if z:
+                created_daily.append(z["report_no"])
+
+        created_monthly: list[str] = []
+        for ym in past_months:
+            y, m = int(ym[:4]), int(ym[5:7])
+            last_day = calendar.monthrange(y, m)[1]
+            z = self.create_z_report_for_period(
+                "MONTHLY", ym, f"{ym}-01", f"{ym}-{last_day:02d}", skip_if_empty=True
+            )
+            if z:
+                created_monthly.append(z["report_no"])
+
+        return {"daily": created_daily, "monthly": created_monthly}
 
     def get_z_report(self, z_id: int) -> dict[str, Any]:
         with self.read() as conn:

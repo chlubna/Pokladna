@@ -174,3 +174,13 @@ def test_full_sale_storno_immutability_and_reports(client):
     assert first.json()["id"] == second.json()["id"]
     assert first.json()["receipt_no"] == second.json()["receipt_no"]
     assert second.json().get("duplicate_ignored") is True
+
+    # 11. Automatické denní a měsíční uzávěrky (simulace dne v příštím měsíci)
+    auto1 = db.run_scheduled_closures(today_str="2099-01-01")
+    assert len(auto1["daily"]) == 1
+    assert len(auto1["monthly"]) == 1
+    assert auto1["monthly"][0].startswith("ZM-")
+    # Opakované spuštění nesmí vytvořit duplicity
+    auto2 = db.run_scheduled_closures(today_str="2099-01-01")
+    assert auto2["daily"] == []
+    assert auto2["monthly"] == []

@@ -810,16 +810,22 @@ async function loadReports() {
   } else {
     for (const z of zList.z_reports) {
       const tr = document.createElement("tr");
+      const isMonthly = z.report_kind === "MONTHLY";
+      const kindBadge = isMonthly
+        ? `<span class="badge badge-ok">Měsíční</span>`
+        : `<span class="badge badge-muted">Denní</span>`;
+      const periodText = z.period_key || fmtTime(z.created_at_local);
       tr.innerHTML = `
         <td><strong>${escapeHtml(z.report_no)}</strong></td>
-        <td>${fmtTime(z.created_at_local)}</td>
+        <td>${kindBadge} <span style="margin-left:4px;">${escapeHtml(periodText)}</span></td>
         <td class="num">${fmtKcWhole(z.cash_halere)}</td>
         <td class="num">${fmtKcWhole(z.card_halere)}</td>
         <td class="num">${fmtKcWhole(z.total_halere)}</td>
       `;
       tr.onclick = async () => {
         const detail = await api(`/api/reports/z/${z.id}`);
-        openSimplePreviewModal(`Z-uzávěrka ${detail.report_no}`, detail.preview_text, async () => {
+        const title = isMonthly ? `Měsíční Z-uzávěrka ${detail.report_no}` : `Denní Z-uzávěrka ${detail.report_no}`;
+        openSimplePreviewModal(title, detail.preview_text, async () => {
           const rep = await api(`/api/reports/z/${z.id}/reprint`, { method: "POST" });
           $("#preview-paper").textContent = rep.preview_text;
           showToast("Kopie Z-uzávěrky vytištěna / připravena");
