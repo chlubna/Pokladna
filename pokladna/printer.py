@@ -185,8 +185,6 @@ def format_report_text(
     lines.append(_lr("Počet storen:", str(summary.get("storno_count", 0)), width))
     lines.append(_lr("Tržby hotovost:", fmt_kc_whole(summary.get("cash_halere", 0)), width))
     lines.append(_lr("Tržby karta:", fmt_kc_whole(summary.get("card_halere", 0)), width))
-    if summary.get("discount_total_halere"):
-        lines.append(_lr("Poskytnuté slevy:", fmt_kc_whole(summary.get("discount_total_halere", 0)), width))
     lines.append(dsep)
     lines.append(_lr("CELKEM TRŽBA:", fmt_kc_whole(summary.get("total_halere", 0)), width))
     lines.append(dsep)

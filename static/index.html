@@ -9,7 +9,7 @@
   <title>Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body>
   <div class="app-shell">
@@ -74,20 +74,11 @@
           </div>
 
           <div class="cart-footer">
-            <div class="cart-discount-row">
-              <button id="btn-cart-discount" class="btn-subtle" disabled>Sleva na nákup</button>
-              <div id="cart-vat-mini" class="vat-mini"></div>
-            </div>
-
-            <div id="cart-discount-banner" class="discount-banner hidden">
-              <span id="cart-discount-text"></span>
-              <button id="btn-remove-cart-discount" class="link-danger">Zrušit</button>
-            </div>
+            <div id="cart-vat-mini" class="vat-mini"></div>
 
             <div class="total-row">
               <span class="total-label">CELKEM</span>
               <div class="total-amount-wrap">
-                <span id="cart-subtotal-strike" class="subtotal-strike hidden"></span>
                 <span id="cart-total" class="total-amount">0 Kč</span>
               </div>
             </div>
@@ -133,10 +124,9 @@
             <button class="num-btn" data-key="1">1</button>
             <button class="num-btn" data-key="2">2</button>
             <button class="num-btn" data-key="3">3</button>
-            <button class="num-btn num-clear" data-key="CLEAR">C</button>
+            <button class="num-btn num-clear num-clear-tall" data-key="CLEAR">Smazat</button>
 
             <button class="num-btn num-zero" data-key="0">0</button>
-            <button class="num-btn num-discount" data-key="DISCOUNT">Sleva</button>
           </div>
         </div>
       </section>
@@ -410,35 +400,6 @@
     </div>
   </div>
 
-  <!-- MODAL: Sleva (na položku nebo celý nákup) -->
-  <div id="modal-discount" class="modal hidden">
-    <div class="modal-card modal-sm">
-      <div class="modal-head">
-        <h3 id="discount-modal-title">Sleva</h3>
-        <button class="modal-close" data-close="modal-discount">✕</button>
-      </div>
-      <div class="seg-control">
-        <button class="seg-btn active" data-dtype="percent">Procenta (%)</button>
-        <button class="seg-btn" data-dtype="amount">Částka (Kč)</button>
-      </div>
-      <div class="discount-presets" id="discount-presets">
-        <button class="preset-btn" data-dval="5">5 %</button>
-        <button class="preset-btn" data-dval="10">10 %</button>
-        <button class="preset-btn" data-dval="15">15 %</button>
-        <button class="preset-btn" data-dval="20">20 %</button>
-        <button class="preset-btn" data-dval="50">50 %</button>
-      </div>
-      <label class="field-stack">
-        <span>Hodnota slevy</span>
-        <input id="discount-input" type="number" inputmode="numeric" min="0" placeholder="0" />
-      </label>
-      <div class="modal-actions">
-        <button id="btn-discount-clear" class="btn-ghost-danger">Bez slevy</button>
-        <button id="btn-discount-apply" class="btn-primary">Použít slevu</button>
-      </div>
-    </div>
-  </div>
-
   <!-- MODAL: Náhled účtenky / uzávěrky + Storno / Kopie -->
   <div id="modal-preview" class="modal hidden">
     <div class="modal-card modal-preview-card">
@@ -498,6 +459,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

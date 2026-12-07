@@ -8,17 +8,13 @@ const state = {
   calcQty: null,        // např. 3 při "3 × 65"
   calcInput: "",        // aktuální zadávané číslo (Kč nebo ks před ×)
   // Košík
-  cart: [],             // [{ category_id, category_name, vat_rate, quantity, unit_price_kc, discount_type, discount_value }]
-  cartDiscount: { type: "none", value: 0 },
+  cart: [],             // [{ category_id, category_name, vat_rate, quantity, unit_price_kc }]
   cartRequestId: null,  // idempotency klíč pro aktuální košík
   isSubmittingSale: false,
   isSubmittingStorno: false,
   isSubmittingZ: false,
   // Cash modal
   cashTenderedStr: "",
-  // Discount modal target: "cart" nebo index položky
-  discountTarget: "cart",
-  discountModalType: "percent",
   // PIN session cache pro Nastavení
   unlockedPin: null,
   pinResolver: null,
@@ -269,17 +265,9 @@ function handleCalcKey(key) {
     }
     return;
   }
-  if (key === "DISCOUNT") {
-    if (state.cart.length === 0) {
-      showToast("Nejdřív přidejte položku do účtenky.");
-      return;
-    }
-    openDiscountModal("cart");
-    return;
-  }
-  // Číslice 0-9 nebo 00
+  // Číslice 0-9
   if (state.calcInput.length >= 6) return;
-  if (state.calcInput === "" && (key === "0" || key === "00")) return;
+  if (state.calcInput === "" && key === "0") return;
   state.calcInput += key;
   renderCalc();
 }
@@ -309,8 +297,6 @@ function addEntryToCart(category) {
     vat_rate: category.vat_rate,
     quantity: qty,
     unit_price_kc: num,
-    discount_type: "none",
-    discount_value: 0,
   });
   state.calcQty = null;
   state.calcInput = "";
@@ -321,40 +307,18 @@ function addEntryToCart(category) {
 /* ==================== KOŠÍK & VÝPOČTY ==================== */
 
 function computeCartPreview() {
-  let subtotalKc = 0;
-  let afterItemsKc = 0;
+  let finalKc = 0;
   const lineTotals = [];
+  const byVat = {};
 
   for (const item of state.cart) {
     const lineSub = item.quantity * item.unit_price_kc;
-    let dKc = 0;
-    if (item.discount_type === "percent") {
-      dKc = Math.round((lineSub * item.discount_value) / 100);
-    } else if (item.discount_type === "amount") {
-      dKc = Math.min(item.discount_value, lineSub);
-    }
-    const lineAfter = lineSub - dKc;
-    subtotalKc += lineSub;
-    afterItemsKc += lineAfter;
-    lineTotals.push({ lineSub, dKc, lineAfter });
+    finalKc += lineSub;
+    lineTotals.push({ lineSub });
+    byVat[item.vat_rate] = (byVat[item.vat_rate] || 0) + lineSub;
   }
 
-  let cartDiscKc = 0;
-  if (state.cartDiscount.type === "percent") {
-    cartDiscKc = Math.round((afterItemsKc * state.cartDiscount.value) / 100);
-  } else if (state.cartDiscount.type === "amount") {
-    cartDiscKc = Math.min(state.cartDiscount.value, afterItemsKc);
-  }
-
-  const finalKc = Math.max(0, afterItemsKc - cartDiscKc);
-
-  // Rychlý náhled podle sazeb DPH (před slevou košíku / orientačně)
-  const byVat = {};
-  state.cart.forEach((it, i) => {
-    byVat[it.vat_rate] = (byVat[it.vat_rate] || 0) + lineTotals[i].lineAfter;
-  });
-
-  return { subtotalKc, afterItemsKc, cartDiscKc, finalKc, lineTotals, byVat };
+  return { finalKc, lineTotals, byVat };
 }
 
 function renderCart() {
@@ -365,7 +329,6 @@ function renderCart() {
   $("#cart-count-badge").textContent =
     state.cart.length === 1 ? "1 položka" : `${state.cart.length} položek`;
   $("#btn-clear-cart").disabled = !hasItems;
-  $("#btn-cart-discount").disabled = !hasItems;
   $("#btn-pay-cash").disabled = !hasItems || calc.finalKc <= 0;
   $("#btn-pay-card").disabled = !hasItems || calc.finalKc <= 0;
 
@@ -383,10 +346,6 @@ function renderCart() {
       const lt = calc.lineTotals[idx];
       const row = document.createElement("div");
       row.className = "cart-item";
-      const discText =
-        lt.dKc > 0
-          ? `<span class="disc-tag">-${item.discount_type === "percent" ? item.discount_value + "%" : lt.dKc + " Kč"}</span>`
-          : "";
       row.innerHTML = `
         <div class="cart-item-info">
           <div class="cart-item-title">
@@ -394,12 +353,11 @@ function renderCart() {
             <span class="vat-tag">${item.vat_rate}%</span>
           </div>
           <div class="cart-item-sub">
-            ${item.quantity} × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč ${discText}
+            ${item.quantity} × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč
           </div>
         </div>
         <div class="cart-item-right">
-          <div class="cart-item-total">${lt.lineAfter.toLocaleString("cs-CZ")} Kč</div>
-          <button class="item-act-btn" title="Sleva na položku" data-act="disc" data-idx="${idx}">%</button>
+          <div class="cart-item-total">${lt.lineSub.toLocaleString("cs-CZ")} Kč</div>
           <button class="item-act-btn del" title="Odebrat" data-act="del" data-idx="${idx}">✕</button>
         </div>
       `;
@@ -415,78 +373,7 @@ function renderCart() {
     .map((r) => `${r}%: ${calc.byVat[r].toLocaleString("cs-CZ")} Kč`);
   $("#cart-vat-mini").textContent = vatParts.join("  •  ");
 
-  // Sleva na nákup banner
-  if (calc.cartDiscKc > 0) {
-    $("#cart-discount-banner").classList.remove("hidden");
-    const label =
-      state.cartDiscount.type === "percent"
-        ? `Sleva na nákup ${state.cartDiscount.value} % (-${calc.cartDiscKc.toLocaleString("cs-CZ")} Kč)`
-        : `Sleva na nákup -${calc.cartDiscKc.toLocaleString("cs-CZ")} Kč`;
-    $("#cart-discount-text").textContent = label;
-  } else {
-    $("#cart-discount-banner").classList.add("hidden");
-  }
-
-  if (calc.subtotalKc > calc.finalKc) {
-    $("#cart-subtotal-strike").classList.remove("hidden");
-    $("#cart-subtotal-strike").textContent = `${calc.subtotalKc.toLocaleString("cs-CZ")} Kč`;
-  } else {
-    $("#cart-subtotal-strike").classList.add("hidden");
-  }
   $("#cart-total").textContent = `${calc.finalKc.toLocaleString("cs-CZ")} Kč`;
-}
-
-/* ==================== SLEVA MODAL ==================== */
-
-function openDiscountModal(target) {
-  state.discountTarget = target;
-  const current =
-    target === "cart"
-      ? state.cartDiscount
-      : { type: state.cart[target].discount_type, value: state.cart[target].discount_value };
-
-  state.discountModalType = current.type === "amount" ? "amount" : "percent";
-  $("#discount-modal-title").textContent =
-    target === "cart" ? "Sleva na celý nákup" : `Sleva: ${state.cart[target].category_name}`;
-  $("#discount-input").value = current.value > 0 ? String(current.value) : "";
-  updateDiscountModalTypeUI();
-  $("#modal-discount").classList.remove("hidden");
-}
-
-function updateDiscountModalTypeUI() {
-  $$("#modal-discount .seg-btn").forEach((b) =>
-    b.classList.toggle("active", b.dataset.dtype === state.discountModalType)
-  );
-  const presets = $("#discount-presets");
-  if (state.discountModalType === "percent") {
-    presets.innerHTML = [5, 10, 15, 20, 50]
-      .map((v) => `<button class="preset-btn" data-dval="${v}">${v} %</button>`)
-      .join("");
-  } else {
-    presets.innerHTML = [10, 20, 50, 100, 200]
-      .map((v) => `<button class="preset-btn" data-dval="${v}">${v} Kč</button>`)
-      .join("");
-  }
-}
-
-function applyDiscount(clear = false) {
-  const val = clear ? 0 : Math.max(0, parseInt($("#discount-input").value || "0", 10));
-  const type = val > 0 ? state.discountModalType : "none";
-  if (type === "percent" && val > 100) {
-    showToast("Sleva nemůže být více než 100 %.", { error: true });
-    return;
-  }
-  if (state.discountTarget === "cart") {
-    state.cartDiscount = { type, value: val };
-  } else {
-    const it = state.cart[state.discountTarget];
-    if (it) {
-      it.discount_type = type;
-      it.discount_value = val;
-    }
-  }
-  closeModal("modal-discount");
-  renderCart();
 }
 
 /* ==================== PLATBA HOTOVĚ & KARTOU ==================== */
@@ -538,12 +425,8 @@ async function submitSale(paymentMethod, cashTenderedKc = null) {
       category_id: it.category_id,
       quantity: it.quantity,
       unit_price_kc: it.unit_price_kc,
-      discount_type: it.discount_type,
-      discount_value: it.discount_value,
     })),
     payment_method: paymentMethod,
-    cart_discount_type: state.cartDiscount.type,
-    cart_discount_value: state.cartDiscount.value,
     cash_tendered_kc: cashTenderedKc,
     client_request_id: state.cartRequestId,
   };
@@ -555,7 +438,6 @@ async function submitSale(paymentMethod, cashTenderedKc = null) {
     });
 
     state.cart = [];
-    state.cartDiscount = { type: "none", value: 0 };
     state.cartRequestId = null;
     renderCart();
 
@@ -990,40 +872,16 @@ function wireEvents() {
     const idx = parseInt(btn.dataset.idx, 10);
     if (btn.dataset.act === "del") {
       state.cart.splice(idx, 1);
-      if (state.cart.length === 0) state.cartDiscount = { type: "none", value: 0 };
+      if (state.cart.length === 0) state.cartRequestId = null;
       renderCart();
-    } else if (btn.dataset.act === "disc") {
-      openDiscountModal(idx);
     }
   });
 
   $("#btn-clear-cart").onclick = () => {
     state.cart = [];
-    state.cartDiscount = { type: "none", value: 0 };
     state.cartRequestId = null;
     renderCart();
   };
-
-  $("#btn-cart-discount").onclick = () => openDiscountModal("cart");
-  $("#btn-remove-cart-discount").onclick = () => {
-    state.cartDiscount = { type: "none", value: 0 };
-    renderCart();
-  };
-
-  // Sleva modal
-  $$("#modal-discount .seg-btn").forEach((b) => {
-    b.onclick = () => {
-      state.discountModalType = b.dataset.dtype;
-      updateDiscountModalTypeUI();
-    };
-  });
-  $("#discount-presets").addEventListener("click", (e) => {
-    const btn = e.target.closest(".preset-btn");
-    if (!btn) return;
-    $("#discount-input").value = btn.dataset.dval;
-  });
-  $("#btn-discount-apply").onclick = () => applyDiscount(false);
-  $("#btn-discount-clear").onclick = () => applyDiscount(true);
 
   // Platba hotově
   $("#btn-pay-cash").onclick = openCashModal;

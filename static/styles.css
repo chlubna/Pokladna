@@ -339,12 +339,11 @@ html, body {
 .num-clear {
   background: var(--danger-bg);
   color: var(--danger);
+  font-size: 18px;
 }
 
-.num-discount {
-  background: #fff5e0;
-  color: #8a5600;
-  font-size: 18px;
+.num-clear-tall {
+  grid-row: span 2;
 }
 
 /* Košík vpravo */
