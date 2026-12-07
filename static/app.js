@@ -1187,12 +1187,12 @@ function wireEvents() {
   $$(".pin-btn").forEach((b) => (b.onclick = () => handlePinKey(b.dataset.pkey)));
   $$("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.dataset.close)));
 
-  // Celá obrazovka (levý horní roh)
+  // Celá obrazovka + obnovení stránky (levý horní roh)
   const fsBtn = $("#btn-fullscreen");
   const syncFullscreenUI = () => {
     const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
     fsBtn.classList.toggle("is-fullscreen", active);
-    fsBtn.title = active ? "Ukončit celou obrazovku" : "Celá obrazovka";
+    fsBtn.title = active ? "Ukončit celou obrazovku a obnovit" : "Celá obrazovka / Obnovit";
     fsBtn.querySelector(".icon-fs-enter").classList.toggle("hidden", active);
     fsBtn.querySelector(".icon-fs-exit").classList.toggle("hidden", !active);
   };
@@ -1207,9 +1207,10 @@ function wireEvents() {
         if (document.exitFullscreen) await document.exitFullscreen();
         else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
       }
-    } catch (err) {
-      showToast("Prohlížeč nepovolil přepnutí na celou obrazovku.", { error: true });
+    } catch (_) {
+      // Ve Fully Kiosk Browseru je fullscreen řešen nativně, ignorujeme případnou chybu API
     }
+    window.location.reload();
   };
   document.addEventListener("fullscreenchange", syncFullscreenUI);
   document.addEventListener("webkitfullscreenchange", syncFullscreenUI);

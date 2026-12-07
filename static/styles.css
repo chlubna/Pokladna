@@ -1062,9 +1062,10 @@ html, body {
   border: 2px solid var(--primary);
   background: #eaf6ef;
   color: var(--primary-dark);
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 800;
-  padding: 12px;
+  padding: 16px 14px;
+  min-height: 58px;
   border-radius: 12px;
   margin-bottom: 12px;
   cursor: pointer;
@@ -1080,9 +1081,10 @@ html, body {
 .bill-btn {
   border: 1px solid var(--border);
   background: #fff;
-  padding: 10px 6px;
+  padding: 14px 6px;
+  min-height: 52px;
   border-radius: 10px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -1108,10 +1110,29 @@ html, body {
   border: 1px solid var(--border);
   background: #fff;
   border-radius: 10px;
-  padding: 12px;
-  font-size: 20px;
+  padding: 16px 12px;
+  min-height: 56px;
+  font-size: 22px;
   font-weight: 700;
   cursor: pointer;
+}
+
+#btn-cash-confirm {
+  padding: 18px 22px;
+  min-height: 62px;
+  font-size: 18px;
+}
+
+#modal-card .modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 10px;
+}
+
+#modal-card .modal-actions button {
+  padding: 18px 18px;
+  min-height: 62px;
+  font-size: 18px;
 }
 
 .card-pay-amount {
