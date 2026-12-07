@@ -74,6 +74,7 @@ class SettingsUpdateIn(BaseModel):
     printer_codepage: str | None = None
     printer_width: int | None = Field(None, ge=32, le=48)
     drawer_pin: int | None = Field(None, ge=0, le=1)
+    pin_protect_app: bool | None = None
     pin_protect_settings: bool | None = None
     pin_protect_storno: bool | None = None
     pin_protect_zreport: bool | None = None

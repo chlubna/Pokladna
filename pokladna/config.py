@@ -39,6 +39,7 @@ DEFAULT_SETTINGS = {
     "printer_codepage": "cp852",
     "printer_width": "42",
     "drawer_pin": "0",
+    "pin_protect_app": "0",
     "pin_protect_settings": "1",
     "pin_protect_storno": "1",
     "pin_protect_zreport": "0",

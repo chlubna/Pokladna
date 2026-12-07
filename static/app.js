@@ -102,12 +102,14 @@ async function api(url, options = {}) {
 
 /* ==================== PIN MODAL ==================== */
 
-function askPin(title = "Zadejte 4místný PIN") {
+function askPin(title = "Zadejte 4místný PIN", opts = {}) {
   return new Promise((resolve) => {
     state.pinBuffer = "";
     state.pinResolver = resolve;
     $("#pin-modal-title").textContent = title;
     $("#pin-error").textContent = "";
+    const closeBtn = $("#btn-pin-close");
+    if (closeBtn) closeBtn.classList.toggle("hidden", !!opts.required);
     renderPinDots();
     $("#modal-pin").classList.remove("hidden");
   });
@@ -141,9 +143,9 @@ async function handlePinKey(key) {
         body: JSON.stringify({ pin: state.pinBuffer }),
       });
       const pin = state.pinBuffer;
-      closeModal("modal-pin");
       const r = state.pinResolver;
       state.pinResolver = null;
+      closeModal("modal-pin");
       if (r) r(pin);
     } catch (err) {
       $("#pin-error").textContent = "Nesprávný PIN";
@@ -187,6 +189,9 @@ async function bootstrap() {
     badge.textContent = "Tiskárna: Náhled";
     badge.className = "status-pill pill-mock";
   }
+
+  const lockBtn = $("#btn-lock-app");
+  if (lockBtn) lockBtn.classList.toggle("hidden", !data.settings.pin_protect_app);
 
   renderCategories();
   renderCalc();
@@ -830,6 +835,7 @@ async function loadSettingsForm() {
     $("#set-printer-device").value = s.printer_device || "/dev/usb/lp0";
     $("#set-printer-codepage").value = s.printer_codepage || "cp852";
     $("#set-printer-width").value = s.printer_width || 42;
+    $("#set-pin-app").checked = !!s.pin_protect_app;
     $("#set-pin-settings").checked = !!s.pin_protect_settings;
     $("#set-pin-storno").checked = !!s.pin_protect_storno;
     $("#set-pin-zreport").checked = !!s.pin_protect_zreport;
@@ -896,6 +902,7 @@ async function saveSettings() {
     printer_device: $("#set-printer-device").value.trim(),
     printer_codepage: $("#set-printer-codepage").value.trim(),
     printer_width: parseInt($("#set-printer-width").value || "42", 10),
+    pin_protect_app: $("#set-pin-app").checked,
     pin_protect_settings: $("#set-pin-settings").checked,
     pin_protect_storno: $("#set-pin-storno").checked,
     pin_protect_zreport: $("#set-pin-zreport").checked,
@@ -908,6 +915,9 @@ async function saveSettings() {
       headers: state.unlockedPin ? { "X-POS-PIN": state.unlockedPin } : {},
       body: JSON.stringify(payload),
     });
+    if (payload.pin_protect_app) {
+      sessionStorage.setItem("pokladna_session_unlocked", "1");
+    }
     await bootstrap();
     showToast("Nastavení uloženo");
   } catch (err) {
@@ -1019,6 +1029,17 @@ function wireEvents() {
     $("#modal-card").classList.remove("hidden");
   };
   $("#btn-card-confirm").onclick = () => submitSale("card", null);
+
+  // Ruční zamknutí pokladny (při zapnutém PIN pro vstup)
+  const lockBtn = $("#btn-lock-app");
+  if (lockBtn) {
+    lockBtn.onclick = async () => {
+      sessionStorage.removeItem("pokladna_session_unlocked");
+      state.unlockedPin = null;
+      switchView("pos");
+      await ensureAppSessionUnlocked();
+    };
+  }
 
   // Ruční šuplík
   $("#btn-manual-drawer").onclick = async () => {
@@ -1195,12 +1216,22 @@ function wireEvents() {
   syncFullscreenUI();
 }
 
+async function ensureAppSessionUnlocked() {
+  if (!state.settings.pin_protect_app) return;
+  if (sessionStorage.getItem("pokladna_session_unlocked") === "1") return;
+  const pin = await askPin("Vstup do pokladny – zadejte PIN", { required: true });
+  if (pin) {
+    sessionStorage.setItem("pokladna_session_unlocked", "1");
+  }
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   wireEvents();
   updateClock();
   setInterval(updateClock, 15000);
   try {
     await bootstrap();
+    await ensureAppSessionUnlocked();
   } catch (err) {
     showToast(`Nepodařilo se načíst pokladnu: ${err.message}`, { error: true });
   }
