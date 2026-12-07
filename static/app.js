@@ -235,6 +235,8 @@ function hexToRgb(hex) {
 }
 
 const POC_THEMES = {
+  "#e11d48": { bg: "#fff1f2", border: "#e11d48", text: "#4c0519", badgeBg: "#fecdd3", badgeText: "#881337" },
+  "#16a34a": { bg: "#f0fdf4", border: "#16a34a", text: "#052e16", badgeBg: "#bbf7d0", badgeText: "#14532d" },
   "#10b981": { bg: "#ecfdf5", border: "#10b981", text: "#022c22", badgeBg: "#a7f3d0", badgeText: "#064e3b" },
   "#14b8a6": { bg: "#f0fdfa", border: "#14b8a6", text: "#042f2e", badgeBg: "#99f6e4", badgeText: "#134e4a" },
   "#f59e0b": { bg: "#fffbeb", border: "#f59e0b", text: "#451a03", badgeBg: "#fde68a", badgeText: "#78350f" },
@@ -572,6 +574,36 @@ function openReceiptPreviewModal(receipt) {
     }
   };
   actions.appendChild(btnCopy);
+
+  if (receipt.storno_of_id) {
+    const btnOrig = document.createElement("button");
+    btnOrig.className = "pos-btn btn-secondary";
+    btnOrig.textContent = `Původní (${receipt.storno_of_no || ""})`;
+    btnOrig.onclick = async () => {
+      try {
+        const orig = await api(`/api/receipts/${receipt.storno_of_id}`);
+        openReceiptPreviewModal(orig);
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    };
+    actions.appendChild(btnOrig);
+  }
+
+  if (receipt.storno_by_id) {
+    const btnStornoLink = document.createElement("button");
+    btnStornoLink.className = "pos-btn btn-secondary";
+    btnStornoLink.textContent = `Storno (${receipt.storno_by_no || ""})`;
+    btnStornoLink.onclick = async () => {
+      try {
+        const st = await api(`/api/receipts/${receipt.storno_by_id}`);
+        openReceiptPreviewModal(st);
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    };
+    actions.appendChild(btnStornoLink);
+  }
 
   if (receipt.doc_type === "SALE" && !receipt.is_stornoed) {
     const btnStorno = document.createElement("button");

@@ -103,7 +103,9 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
     pay_label = "Hotovost" if receipt.get("payment_method") == "cash" else "Platební karta"
     lines.append(_lr("Platba:", pay_label, width))
     if receipt.get("storno_of_no"):
-        lines.append(_lr("Ke dokladu:", str(receipt["storno_of_no"]), width))
+        lines.append(_lr("Storno k dokladu:", str(receipt["storno_of_no"]), width))
+    if receipt.get("storno_of_created_local"):
+        lines.append(_lr("Datum původního:", fmt_dt_local(receipt["storno_of_created_local"]), width))
     if receipt.get("storno_reason"):
         lines.append(f"Důvod: {receipt['storno_reason'][:width - 7]}")
     lines.append(sep)

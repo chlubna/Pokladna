@@ -834,7 +834,8 @@ class Database:
                 SELECT r.*,
                        s.id AS storno_by_id,
                        s.receipt_no AS storno_by_no,
-                       orig.receipt_no AS storno_of_no
+                       orig.receipt_no AS storno_of_no,
+                       orig.created_at_local AS storno_of_created_local
                 FROM receipts r
                 LEFT JOIN receipts s ON s.storno_of_id = r.id
                 LEFT JOIN receipts orig ON orig.id = r.storno_of_id
