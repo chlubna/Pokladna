@@ -88,6 +88,7 @@ class SettingsUpdateIn(BaseModel):
     smtp_user: str | None = None
     smtp_password: str | None = None
     smtp_from: str | None = None
+    screensaver_minutes: int | None = Field(None, ge=0, le=120)
     categories: list[CategoryUpdateIn] | None = None
 
 

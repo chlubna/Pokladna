@@ -51,4 +51,5 @@ DEFAULT_SETTINGS = {
     "smtp_user": "",
     "smtp_password": "",
     "smtp_from": "",
+    "screensaver_minutes": "5",
 }

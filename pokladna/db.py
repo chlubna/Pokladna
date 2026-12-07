@@ -394,6 +394,7 @@ class Database:
             "smtp_user": s.get("smtp_user", ""),
             "smtp_from": s.get("smtp_from", ""),
             "smtp_password_set": bool(s.get("smtp_password", "")),
+            "screensaver_minutes": int(s.get("screensaver_minutes", "5") or 0),
         }
 
     def verify_pin(self, pin: str) -> bool:
@@ -455,6 +456,7 @@ class Database:
             "smtp_user",
             "smtp_password",
             "smtp_from",
+            "screensaver_minutes",
         }
         utc_now, _, _ = now_timestamps()
         with self.transaction() as conn:

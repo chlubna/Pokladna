@@ -9,7 +9,7 @@
   <title>Květinářství – Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=16" />
+  <link rel="stylesheet" href="/static/styles.css?v=17" />
 </head>
 <body>
   <div class="app-shell">
@@ -48,7 +48,7 @@
       </nav>
 
       <div class="topbar-right">
-        <span id="live-clock" class="clock">--:--</span>
+        <button id="live-clock" class="clock clock-btn" title="Spustit spořič obrazovky">--:--</button>
         <button id="btn-lock-app" class="pos-btn btn-topbar hidden" title="Zamknout pokladnu">🔒 Zamknout</button>
         <button id="btn-manual-drawer" class="pos-btn btn-topbar" title="Otevřít pokladní zásuvku">Šuplík</button>
       </div>
@@ -310,6 +310,19 @@
               <button id="btn-test-print" class="pos-btn btn-secondary-sm">Testovací tisk</button>
               <button id="btn-test-drawer" class="pos-btn btn-secondary-sm">Test šuplíku</button>
             </div>
+            <div class="form-grid" style="margin-top: 12px;">
+              <label class="span2">Spořič obrazovky (hodiny po nečinnosti)
+                <select id="set-screensaver-min">
+                  <option value="0">Vypnuto</option>
+                  <option value="1">Po 1 minutě</option>
+                  <option value="2">Po 2 minutách</option>
+                  <option value="5">Po 5 minutách</option>
+                  <option value="10">Po 10 minutách</option>
+                  <option value="15">Po 15 minutách</option>
+                  <option value="30">Po 30 minutách</option>
+                </select>
+              </label>
+            </div>
           </div>
 
           <div class="card">
@@ -514,6 +527,15 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=16"></script>
+  <!-- SPOŘIČ OBRAZOVKY (velké bledě zelené hodiny na černém pozadí) -->
+  <div id="screensaver" class="screensaver hidden" role="button" aria-label="Probuzení pokladny">
+    <div id="screensaver-inner" class="screensaver-inner">
+      <div id="screensaver-time" class="screensaver-time">00:00</div>
+      <div id="screensaver-date" class="screensaver-date">pondělí 1. ledna 2026</div>
+    </div>
+    <div class="screensaver-hint">Klepnutím kamkoli probudíte pokladnu</div>
+  </div>
+
+  <script src="/static/app.js?v=17"></script>
 </body>
 </html>

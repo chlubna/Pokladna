@@ -25,6 +25,9 @@ const state = {
   zKindFilter: "ALL",
   zReportsCache: [],
   stornoReceiptId: null,
+  // Spořič obrazovky
+  idleTimer: null,
+  screensaverActive: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -192,10 +195,63 @@ function closeModal(id) {
 
 function updateClock() {
   const now = new Date();
-  $("#live-clock").textContent = now.toLocaleTimeString("cs-CZ", {
+  const timeStr = now.toLocaleTimeString("cs-CZ", {
     hour: "2-digit",
     minute: "2-digit",
   });
+  $("#live-clock").textContent = timeStr;
+  const ssTime = $("#screensaver-time");
+  const ssDate = $("#screensaver-date");
+  if (ssTime) ssTime.textContent = timeStr;
+  if (ssDate) {
+    const dateStr = now.toLocaleDateString("cs-CZ", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+    ssDate.textContent = dateStr.charAt(0).toUpperCase() + dateStr.slice(1);
+  }
+  if (state.screensaverActive) {
+    const inner = $("#screensaver-inner");
+    if (inner) {
+      const dx = Math.round((Math.random() - 0.5) * 36);
+      const dy = Math.round((Math.random() - 0.5) * 24);
+      inner.style.transform = `translate(${dx}px, ${dy}px)`;
+    }
+  }
+}
+
+function showScreensaver() {
+  if (state.screensaverActive) return;
+  updateClock();
+  state.screensaverActive = true;
+  $("#screensaver").classList.remove("hidden");
+}
+
+function hideScreensaver() {
+  if (!state.screensaverActive) return;
+  state.screensaverActive = false;
+  $("#screensaver").classList.add("hidden");
+  resetIdleTimer();
+}
+
+function resetIdleTimer() {
+  if (state.idleTimer) {
+    clearTimeout(state.idleTimer);
+    state.idleTimer = null;
+  }
+  const mins = Number(state.settings.screensaver_minutes ?? 5);
+  if (!mins || mins <= 0) return;
+  state.idleTimer = setTimeout(() => {
+    // Nespouštíme spořič, pokud je zrovna otevřený nějaký modál (např. platba nebo PIN)
+    const anyModalOpen = $$(".modal").some((m) => !m.classList.contains("hidden"));
+    if (!anyModalOpen) {
+      showScreensaver();
+    } else {
+      resetIdleTimer();
+    }
+  }, mins * 60 * 1000);
 }
 
 async function bootstrap() {
@@ -220,6 +276,7 @@ async function bootstrap() {
   renderCategories();
   renderCalc();
   renderCart();
+  resetIdleTimer();
 
   // Předvyplnit datum filtrů
   if (!$("#rec-date-from").value) {
@@ -921,6 +978,7 @@ async function loadSettingsForm() {
     $("#set-printer-device").value = s.printer_device || "/dev/usb/lp0";
     $("#set-printer-codepage").value = s.printer_codepage || "cp852";
     $("#set-printer-width").value = s.printer_width || 42;
+    $("#set-screensaver-min").value = String(s.screensaver_minutes ?? 5);
     $("#set-pin-app").checked = !!s.pin_protect_app;
     $("#set-pin-settings").checked = !!s.pin_protect_settings;
     $("#set-pin-storno").checked = !!s.pin_protect_storno;
@@ -996,6 +1054,7 @@ async function saveSettings() {
     printer_device: $("#set-printer-device").value.trim(),
     printer_codepage: $("#set-printer-codepage").value.trim(),
     printer_width: parseInt($("#set-printer-width").value || "42", 10),
+    screensaver_minutes: parseInt($("#set-screensaver-min").value || "0", 10),
     pin_protect_app: $("#set-pin-app").checked,
     pin_protect_settings: $("#set-pin-settings").checked,
     pin_protect_storno: $("#set-pin-storno").checked,
@@ -1284,6 +1343,26 @@ function wireEvents() {
   // PIN pad & zavírání modálů
   $$(".pin-btn").forEach((b) => (b.onclick = () => handlePinKey(b.dataset.pkey)));
   $$("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.dataset.close)));
+
+  // Spořič obrazovky: ruční spuštění klepnutím na hodiny, probuzení klepnutím kamkoli
+  $("#live-clock").onclick = () => showScreensaver();
+  const ssEl = $("#screensaver");
+  const wakeHandler = (e) => {
+    if (!state.screensaverActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    hideScreensaver();
+  };
+  ssEl.addEventListener("pointerdown", wakeHandler, { passive: false });
+  ["pointerdown", "keydown", "touchstart"].forEach((evt) => {
+    document.addEventListener(
+      evt,
+      () => {
+        if (!state.screensaverActive) resetIdleTimer();
+      },
+      { passive: true }
+    );
+  });
 
   // Celá obrazovka + obnovení stránky (levý horní roh)
   const fsBtn = $("#btn-fullscreen");
