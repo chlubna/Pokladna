@@ -3,27 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#1F5C43" />
+  <meta name="theme-color" content="#0f172a" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>Pokladna</title>
+  <title>Květinářství – Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
   <div class="app-shell">
+    <!-- Horní ochranný pruh pro systémové 3 tečky HyperOS (•••) -->
+    <div class="system-guard-bar" aria-hidden="true"></div>
+
     <!-- Horní lišta -->
     <header class="topbar">
       <div class="topbar-left">
-        <button id="btn-fullscreen" class="btn-icon-fs" title="Celá obrazovka" aria-label="Celá obrazovka">
-          <svg class="icon-fs-enter" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <button id="btn-fullscreen" class="pos-btn btn-icon-fs" title="Celá obrazovka / Obnovit" aria-label="Celá obrazovka a obnovit">
+          <svg class="icon-fs-enter" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="15 3 21 3 21 9"></polyline>
             <polyline points="9 21 3 21 3 15"></polyline>
             <line x1="21" y1="3" x2="14" y2="10"></line>
             <line x1="3" y1="21" x2="10" y2="14"></line>
           </svg>
-          <svg class="icon-fs-exit hidden" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <svg class="icon-fs-exit hidden" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="4 14 10 14 10 20"></polyline>
             <polyline points="20 10 14 10 14 4"></polyline>
             <line x1="14" y1="10" x2="21" y2="3"></line>
@@ -31,8 +34,8 @@
           </svg>
         </button>
         <div class="brand">
-          <span class="brand-dot"></span>
-          <span id="shop-title">Pokladna</span>
+          <span class="brand-badge">🌸</span>
+          <span id="shop-title">KVĚTINÁŘSTVÍ – POKLADNA</span>
         </div>
         <span id="printer-badge" class="status-pill pill-mock">Tiskárna: Náhled</span>
       </div>
@@ -46,87 +49,104 @@
 
       <div class="topbar-right">
         <span id="live-clock" class="clock">--:--</span>
-        <button id="btn-lock-app" class="btn-topbar hidden" title="Zamknout pokladnu">Zamknout</button>
-        <button id="btn-manual-drawer" class="btn-topbar" title="Otevřít pokladní zásuvku">Šuplík</button>
+        <button id="btn-lock-app" class="pos-btn btn-topbar hidden" title="Zamknout pokladnu">🔒 Zamknout</button>
+        <button id="btn-manual-drawer" class="pos-btn btn-topbar" title="Otevřít pokladní zásuvku">Šuplík</button>
       </div>
     </header>
 
     <!-- Hlavní oblast -->
     <main class="main-area">
-      <!-- 1. PRODEJ (Landscape 2 sloupce: účtenka vlevo, kalkulačka vpravo) -->
+      <!-- 1. PRODEJ (PoC styl: účtenka vlevo 40 %, kalkulačka vpravo 60 %) -->
       <section id="view-pos" class="view active pos-layout">
         <!-- Levý panel: účtenka / košík + platba -->
-        <div class="pos-right">
+        <div class="pos-receipt-panel">
           <div class="cart-header">
             <div class="cart-title-wrap">
               <h2>Účtenka</h2>
               <span id="cart-count-badge" class="count-badge">0 položek</span>
             </div>
-            <button id="btn-clear-cart" class="btn-ghost-danger" disabled>Vyprázdnit</button>
+            <button id="btn-clear-cart" class="pos-btn btn-clear-receipt" disabled>🗑️ Vyprázdnit</button>
           </div>
 
           <div id="cart-items" class="cart-items">
             <div class="cart-empty">
               <div class="cart-empty-icon">🧾</div>
-              <div>Zatím žádné položky</div>
-              <small>Naťukejte částku (nebo počet × cenu) a vyberte druh zboží</small>
+              <div class="cart-empty-title">Účtenka je zatím prázdná</div>
+              <small>Naťukejte částku vpravo a vyberte skupinu zboží</small>
             </div>
           </div>
 
           <div class="cart-footer">
-            <div id="cart-vat-mini" class="vat-mini"></div>
-
-            <div class="total-row">
-              <span class="total-label">CELKEM</span>
+            <div class="total-card">
+              <div class="total-card-left">
+                <span class="total-label">CELKEM K ÚHRADĚ</span>
+                <div id="cart-vat-mini" class="vat-mini"></div>
+              </div>
               <div class="total-amount-wrap">
                 <span id="cart-total" class="total-amount">0 Kč</span>
               </div>
             </div>
 
             <div class="pay-buttons">
-              <button id="btn-pay-cash" class="btn-pay btn-pay-cash" disabled>
-                <span class="pay-label">HOTOVĚ</span>
-                <span class="pay-sub">vrácení + šuplík</span>
+              <button id="btn-pay-cash" class="pos-btn btn-pay btn-pay-cash" disabled>
+                <span class="pay-label">💵 HOTOVĚ</span>
+                <span class="pay-sub">výpočet vrácení + šuplík</span>
               </button>
-              <button id="btn-pay-card" class="btn-pay btn-pay-card" disabled>
-                <span class="pay-label">KARTA</span>
+              <button id="btn-pay-card" class="pos-btn btn-pay btn-pay-card" disabled>
+                <span class="pay-label">💳 KARTOU</span>
                 <span class="pay-sub">platební terminál</span>
               </button>
             </div>
           </div>
         </div>
 
-        <!-- Pravý panel: kalkulačka + 4 druhy zboží -->
-        <div class="pos-left">
+        <!-- Pravý panel: tmavý displej + 4 kategorie v řadě + 3D klávesnice -->
+        <div class="pos-calc-panel">
           <div class="calc-display" id="calc-display-box">
             <div class="calc-meta">
-              <span id="calc-mode-hint">Zadejte částku a klepněte na druh zboží</span>
-              <span id="calc-preview-eq" class="calc-preview-eq"></span>
+              <span class="calc-kicker">Zadání položky</span>
+              <span id="calc-mode-hint" class="calc-hint">Zadejte cenu a zvolte skupinu</span>
             </div>
-            <div id="calc-value" class="calc-value">0 Kč</div>
+            <div class="calc-value-wrap">
+              <div id="calc-value" class="calc-value">0 Kč</div>
+              <div id="calc-preview-eq" class="calc-preview-eq"></div>
+            </div>
           </div>
 
           <div id="category-grid" class="category-grid">
-            <!-- 4 velká tlačítka kategorií -->
+            <!-- 4 barevné pastelové karty kategorií v jedné řadě -->
           </div>
 
           <div class="numpad">
-            <button class="num-btn" data-key="7">7</button>
-            <button class="num-btn" data-key="8">8</button>
-            <button class="num-btn" data-key="9">9</button>
-            <button class="num-btn num-fn" data-key="BACK">⌫</button>
+            <!-- Řádek 1: 7, 8, 9, Smazat -->
+            <button class="pos-btn num-btn" data-key="7">7</button>
+            <button class="pos-btn num-btn" data-key="8">8</button>
+            <button class="pos-btn num-btn" data-key="9">9</button>
+            <button class="pos-btn num-btn num-clear" data-key="CLEAR">
+              <span>Smazat</span>
+              <small>Vymazat</small>
+            </button>
 
-            <button class="num-btn" data-key="4">4</button>
-            <button class="num-btn" data-key="5">5</button>
-            <button class="num-btn" data-key="6">6</button>
-            <button class="num-btn num-op" data-key="MUL">×</button>
+            <!-- Řádek 2: 4, 5, 6, Zpět -->
+            <button class="pos-btn num-btn" data-key="4">4</button>
+            <button class="pos-btn num-btn" data-key="5">5</button>
+            <button class="pos-btn num-btn" data-key="6">6</button>
+            <button class="pos-btn num-btn num-fn" data-key="BACK">
+              <span>⌫</span>
+              <small>Zpět</small>
+            </button>
 
-            <button class="num-btn" data-key="1">1</button>
-            <button class="num-btn" data-key="2">2</button>
-            <button class="num-btn" data-key="3">3</button>
-            <button class="num-btn num-clear num-clear-tall" data-key="CLEAR">Smazat</button>
+            <!-- Řádek 3: 1, 2, 3, Násobení × (přes 2 řádky) -->
+            <button class="pos-btn num-btn" data-key="1">1</button>
+            <button class="pos-btn num-btn" data-key="2">2</button>
+            <button class="pos-btn num-btn" data-key="3">3</button>
+            <button class="pos-btn num-btn num-op num-op-tall" data-key="MUL">
+              <span>×</span>
+              <small>Kusy</small>
+            </button>
 
-            <button class="num-btn num-zero" data-key="0">0</button>
+            <!-- Řádek 4: 0 přes 3 sloupce (bez 00) -->
+            <button class="pos-btn num-btn num-zero" data-key="0">0</button>
           </div>
         </div>
       </section>
@@ -142,10 +162,10 @@
             <span>–</span>
             <input type="date" id="rec-date-to" class="input-compact" />
             <input type="text" id="rec-search" class="input-compact" placeholder="Číslo dokladu…" />
-            <button id="btn-rec-filter" class="btn-primary-sm">Zobrazit</button>
+            <button id="btn-rec-filter" class="pos-btn btn-primary-sm">Zobrazit</button>
           </div>
           <div class="toolbar-group">
-            <button id="btn-rec-export-csv" class="btn-secondary-sm">Export CSV pro účetní</button>
+            <button id="btn-rec-export-csv" class="pos-btn btn-secondary-sm">Export CSV pro účetní</button>
           </div>
         </div>
 
@@ -179,12 +199,12 @@
             <button class="btn-chip" data-rep-mode="custom">Vlastní období</button>
             <input type="date" id="rep-date-from" class="input-compact hidden" />
             <input type="date" id="rep-date-to" class="input-compact hidden" />
-            <button id="btn-rep-apply" class="btn-primary-sm hidden">Načíst</button>
+            <button id="btn-rep-apply" class="pos-btn btn-primary-sm hidden">Načíst</button>
           </div>
           <div class="toolbar-group">
-            <button id="btn-print-x" class="btn-secondary-sm">Tisk / Náhled X</button>
-            <button id="btn-export-rep-csv" class="btn-secondary-sm">Export CSV</button>
-            <button id="btn-create-z" class="btn-primary-sm">Denní Z-uzávěrka</button>
+            <button id="btn-print-x" class="pos-btn btn-secondary-sm">Tisk / Náhled X</button>
+            <button id="btn-export-rep-csv" class="pos-btn btn-secondary-sm">Export CSV</button>
+            <button id="btn-create-z" class="pos-btn btn-primary-sm">Denní Z-uzávěrka</button>
           </div>
         </div>
 
@@ -244,7 +264,7 @@
         <div id="settings-locked" class="locked-card hidden">
           <h3>Nastavení je chráněno PINem</h3>
           <p>Pro úpravu druhů zboží, údajů provozovny nebo tiskárny zadejte 4místný PIN.</p>
-          <button id="btn-unlock-settings" class="btn-primary">Zadat PIN</button>
+          <button id="btn-unlock-settings" class="pos-btn btn-primary">Zadat PIN</button>
         </div>
 
         <div id="settings-content" class="settings-grid hidden">
@@ -279,8 +299,8 @@
               <label>Šířka (znaky/řádek)<input id="set-printer-width" type="number" min="32" max="48" /></label>
             </div>
             <div class="btn-row" style="margin-top: 12px;">
-              <button id="btn-test-print" class="btn-secondary-sm">Testovací tisk</button>
-              <button id="btn-test-drawer" class="btn-secondary-sm">Test šuplíku</button>
+              <button id="btn-test-print" class="pos-btn btn-secondary-sm">Testovací tisk</button>
+              <button id="btn-test-drawer" class="pos-btn btn-secondary-sm">Test šuplíku</button>
             </div>
           </div>
 
@@ -297,19 +317,19 @@
                 <label>Současný PIN<input id="pin-current" type="password" inputmode="numeric" maxlength="4" /></label>
                 <label>Nový 4místný PIN<input id="pin-new" type="password" inputmode="numeric" maxlength="4" /></label>
               </div>
-              <button id="btn-change-pin" class="btn-secondary-sm" style="margin-top: 8px;">Změnit PIN</button>
+              <button id="btn-change-pin" class="pos-btn btn-secondary-sm" style="margin-top: 8px;">Změnit PIN</button>
             </div>
             <div class="backup-box">
               <div class="backup-head">
                 <span id="db-wal-info">SQLite: WAL</span>
-                <button id="btn-backup-now" class="btn-secondary-sm">Zálohovat nyní</button>
+                <button id="btn-backup-now" class="pos-btn btn-secondary-sm">Zálohovat nyní</button>
               </div>
               <ul id="backup-list" class="backup-list"></ul>
             </div>
           </div>
 
           <div class="settings-save-bar">
-            <button id="btn-save-settings" class="btn-primary">Uložit všechna nastavení</button>
+            <button id="btn-save-settings" class="pos-btn btn-primary">Uložit všechna nastavení</button>
           </div>
         </div>
       </section>
@@ -319,63 +339,68 @@
   <!-- Toast oznámení -->
   <div id="toast-container" class="toast-container"></div>
 
-  <!-- MODAL: Platba hotově + kalkulačka vrácení -->
+  <!-- MODAL: Platba hotově + kalkulačka vrácení (PoC barvy + 2sloupcové rozložení) -->
   <div id="modal-cash" class="modal hidden">
-    <div class="modal-card modal-cash-card">
-      <div class="modal-head">
-        <h3>Platba hotově</h3>
-        <button class="modal-close" data-close="modal-cash">✕</button>
+    <div class="modal-card modal-cash-card modal-emerald-frame">
+      <div class="modal-head modal-head-emerald">
+        <h3>💵 PLATBA HOTOVĚ – VÝPOČET VRÁCENÍ</h3>
+        <button class="pos-btn modal-close-dark" data-close="modal-cash">✕</button>
       </div>
-      <div class="cash-summary">
-        <div class="cash-stat">
-          <span>K úhradě</span>
-          <strong id="cash-due">0 Kč</strong>
-        </div>
-        <div class="cash-stat">
-          <span>Přijato</span>
-          <strong id="cash-tendered">0 Kč</strong>
-        </div>
-        <div class="cash-stat cash-stat-change">
-          <span>Vrátit</span>
-          <strong id="cash-change">0 Kč</strong>
-        </div>
-      </div>
-
-      <div class="cash-modal-body">
-        <div class="cash-modal-left">
-          <div class="cash-quick-bills">
-            <button class="bill-btn" data-bill="100">100 Kč</button>
-            <button class="bill-btn" data-bill="200">200 Kč</button>
-            <button class="bill-btn" data-bill="500">500 Kč</button>
-            <button class="bill-btn" data-bill="1000">1 000 Kč</button>
-            <button class="bill-btn" data-bill="2000">2 000 Kč</button>
-            <button class="bill-btn bill-add" data-add="50">+50</button>
-            <button class="bill-btn bill-add" data-add="100">+100</button>
-            <button class="bill-btn bill-clear" id="btn-cash-clear">Smazat</button>
-          </div>
-
-          <div class="cash-numpad">
-            <button class="cnum-btn" data-ckey="7">7</button>
-            <button class="cnum-btn" data-ckey="8">8</button>
-            <button class="cnum-btn" data-ckey="9">9</button>
-            <button class="cnum-btn" data-ckey="4">4</button>
-            <button class="cnum-btn" data-ckey="5">5</button>
-            <button class="cnum-btn" data-ckey="6">6</button>
-            <button class="cnum-btn" data-ckey="1">1</button>
-            <button class="cnum-btn" data-ckey="2">2</button>
-            <button class="cnum-btn" data-ckey="3">3</button>
-            <button class="cnum-btn" data-ckey="0">0</button>
-            <button class="cnum-btn" data-ckey="00">00</button>
-            <button class="cnum-btn" data-ckey="BACK">⌫</button>
-          </div>
-        </div>
-
-        <div class="cash-modal-right">
-          <div class="cash-due-info">
+      <div class="modal-body-pad">
+        <div class="cash-summary">
+          <div class="cash-stat">
             <span>K úhradě</span>
-            <strong id="cash-due-big">0 Kč</strong>
+            <strong id="cash-due">0 Kč</strong>
           </div>
-          <button id="btn-cash-confirm" class="btn-primary btn-cash-confirm-tall">Dokončit platbu hotově<br /><small>tisk + otevřít šuplík</small></button>
+          <div class="cash-stat cash-stat-dark">
+            <span>Přijato</span>
+            <strong id="cash-tendered">0 Kč</strong>
+          </div>
+          <div class="cash-stat cash-stat-change">
+            <span>Vrátit</span>
+            <strong id="cash-change">0 Kč</strong>
+          </div>
+        </div>
+
+        <div class="cash-modal-body">
+          <div class="cash-modal-left">
+            <div class="cash-quick-bills">
+              <button class="pos-btn bill-btn" data-bill="100">100 Kč</button>
+              <button class="pos-btn bill-btn" data-bill="200">200 Kč</button>
+              <button class="pos-btn bill-btn" data-bill="500">500 Kč</button>
+              <button class="pos-btn bill-btn" data-bill="1000">1 000 Kč</button>
+              <button class="pos-btn bill-btn" data-bill="2000">2 000 Kč</button>
+              <button class="pos-btn bill-btn bill-add" data-add="50">+50</button>
+              <button class="pos-btn bill-btn bill-add" data-add="100">+100</button>
+              <button class="pos-btn bill-btn bill-clear" id="btn-cash-clear">Smazat</button>
+            </div>
+
+            <div class="cash-numpad">
+              <button class="pos-btn cnum-btn" data-ckey="7">7</button>
+              <button class="pos-btn cnum-btn" data-ckey="8">8</button>
+              <button class="pos-btn cnum-btn" data-ckey="9">9</button>
+              <button class="pos-btn cnum-btn" data-ckey="4">4</button>
+              <button class="pos-btn cnum-btn" data-ckey="5">5</button>
+              <button class="pos-btn cnum-btn" data-ckey="6">6</button>
+              <button class="pos-btn cnum-btn" data-ckey="1">1</button>
+              <button class="pos-btn cnum-btn" data-ckey="2">2</button>
+              <button class="pos-btn cnum-btn" data-ckey="3">3</button>
+              <button class="pos-btn cnum-btn" data-ckey="0">0</button>
+              <button class="pos-btn cnum-btn" data-ckey="00">00</button>
+              <button class="pos-btn cnum-btn" data-ckey="BACK">⌫</button>
+            </div>
+          </div>
+
+          <div class="cash-modal-right">
+            <div class="cash-due-info">
+              <span>K úhradě</span>
+              <strong id="cash-due-big">0 Kč</strong>
+            </div>
+            <button id="btn-cash-confirm" class="pos-btn btn-primary btn-cash-confirm-tall">
+              ✓ DOKONČIT HOTOVĚ
+              <small>tisk + otevřít šuplík</small>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -383,19 +408,24 @@
 
   <!-- MODAL: Platba kartou -->
   <div id="modal-card" class="modal hidden">
-    <div class="modal-card modal-card-pay">
-      <div class="modal-head">
-        <h3>Platba kartou</h3>
-        <button class="modal-close" data-close="modal-card">✕</button>
+    <div class="modal-card modal-card-pay modal-blue-frame">
+      <div class="modal-head modal-head-blue">
+        <h3>💳 PLATBA KARTOU</h3>
+        <button class="pos-btn modal-close-dark" data-close="modal-card">✕</button>
       </div>
-      <div class="card-due-info">
-        <span>K úhradě kartou</span>
-        <strong id="card-due">0 Kč</strong>
-      </div>
-      <p class="muted-note">Zadejte částku na platebním terminálu a po schválení platbu potvrďte.</p>
-      <div class="card-pay-actions">
-        <button class="btn-secondary btn-card-cancel" data-close="modal-card">Zrušit</button>
-        <button id="btn-card-confirm" class="btn-primary btn-card-confirm-tall">Potvrdit platbu kartou<br /><small>uložit + vytisknout účtenku</small></button>
+      <div class="modal-body-pad">
+        <div class="card-due-info">
+          <span>K úhradě kartou</span>
+          <strong id="card-due">0 Kč</strong>
+        </div>
+        <p class="muted-note">Zadejte částku na platebním terminálu a po schválení platbu potvrďte.</p>
+        <div class="card-pay-actions">
+          <button class="pos-btn btn-secondary btn-card-cancel" data-close="modal-card">Zrušit</button>
+          <button id="btn-card-confirm" class="pos-btn btn-primary btn-card-confirm-tall">
+            ✓ POTVRDIT PLATBU KARTOU
+            <small>uložit + vytisknout účtenku</small>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -420,13 +450,14 @@
         <button class="modal-close" data-close="modal-storno">✕</button>
       </div>
       <p id="storno-desc" class="muted-note"></p>
+      <div id="storno-date-warn" class="warn-banner hidden"></div>
       <label class="field-stack">
         <span>Důvod storna</span>
         <input id="storno-reason" type="text" placeholder="Např. překlep, vrácení zboží…" />
       </label>
       <div class="modal-actions">
-        <button class="btn-secondary" data-close="modal-storno">Zrušit</button>
-        <button id="btn-storno-confirm" class="btn-danger">Vystavit storno doklad</button>
+        <button class="pos-btn btn-secondary" data-close="modal-storno">Zrušit</button>
+        <button id="btn-storno-confirm" class="pos-btn btn-danger">Vystavit storno doklad</button>
       </div>
     </div>
   </div>
@@ -443,22 +474,22 @@
       </div>
       <div id="pin-error" class="pin-error"></div>
       <div class="pin-pad">
-        <button class="pin-btn" data-pkey="1">1</button>
-        <button class="pin-btn" data-pkey="2">2</button>
-        <button class="pin-btn" data-pkey="3">3</button>
-        <button class="pin-btn" data-pkey="4">4</button>
-        <button class="pin-btn" data-pkey="5">5</button>
-        <button class="pin-btn" data-pkey="6">6</button>
-        <button class="pin-btn" data-pkey="7">7</button>
-        <button class="pin-btn" data-pkey="8">8</button>
-        <button class="pin-btn" data-pkey="9">9</button>
-        <button class="pin-btn pin-fn" data-pkey="CLEAR">C</button>
-        <button class="pin-btn" data-pkey="0">0</button>
-        <button class="pin-btn pin-fn" data-pkey="BACK">⌫</button>
+        <button class="pos-btn pin-btn" data-pkey="1">1</button>
+        <button class="pos-btn pin-btn" data-pkey="2">2</button>
+        <button class="pos-btn pin-btn" data-pkey="3">3</button>
+        <button class="pos-btn pin-btn" data-pkey="4">4</button>
+        <button class="pos-btn pin-btn" data-pkey="5">5</button>
+        <button class="pos-btn pin-btn" data-pkey="6">6</button>
+        <button class="pos-btn pin-btn" data-pkey="7">7</button>
+        <button class="pos-btn pin-btn" data-pkey="8">8</button>
+        <button class="pos-btn pin-btn" data-pkey="9">9</button>
+        <button class="pos-btn pin-btn pin-fn" data-pkey="CLEAR">C</button>
+        <button class="pos-btn pin-btn" data-pkey="0">0</button>
+        <button class="pos-btn pin-btn pin-fn" data-pkey="BACK">⌫</button>
       </div>
     </div>
   </div>
 
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

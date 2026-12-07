@@ -1204,7 +1204,8 @@ class Database:
                 SELECT r.id, r.receipt_no, r.doc_type, r.created_at_local, r.business_date,
                        r.payment_method, r.total_halere, r.net_total_halere, r.vat_total_halere,
                        r.total_discount_halere, r.storno_reason,
-                       orig.receipt_no AS storno_of_no
+                       orig.receipt_no AS storno_of_no,
+                       orig.business_date AS storno_of_date
                 FROM receipts r
                 LEFT JOIN receipts orig ON orig.id = r.storno_of_id
                 {where_sql}

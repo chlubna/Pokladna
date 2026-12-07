@@ -27,6 +27,27 @@ const state = {
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+/* Jemné zvukové kliknutí (Web Audio API, offline bez externích souborů) */
+let audioCtx = null;
+function playClickSound(freq = 660, duration = 0.025) {
+  try {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.055, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+  } catch (_) {}
+}
+
 function fmtKcWhole(halere) {
   const sign = halere < 0 ? "-" : "";
   const absH = Math.abs(Math.round(halere));
@@ -206,20 +227,33 @@ async function bootstrap() {
 
 /* ==================== KALKULAČKA + KATEGORIE ==================== */
 
+function hexToRgb(hex) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec((hex || "").trim());
+  if (!m) return { r: 5, g: 150, b: 105 };
+  return { r: parseInt(m[1], 16), g: parseInt(m[2], 16), b: parseInt(m[3], 16) };
+}
+
 function renderCategories() {
   const grid = $("#category-grid");
   grid.innerHTML = "";
-  for (const cat of state.categories) {
+  const defaultIcons = ["🌹", "🪴", "💐", "🎁"];
+  state.categories.forEach((cat, idx) => {
     const btn = document.createElement("button");
-    btn.className = "cat-btn";
-    btn.style.background = cat.color || "#1F5C43";
+    btn.className = "pos-btn cat-btn";
+    const { r, g, b } = hexToRgb(cat.color || "#059669");
+    btn.style.backgroundColor = `rgba(${r}, ${g}, ${b}, 0.10)`;
+    btn.style.borderColor = `rgb(${r}, ${g}, ${b})`;
+    btn.style.color = "#0f172a";
+
+    const hasEmoji = /^[\p{Emoji}]/u.test(cat.name);
+    const label = hasEmoji ? cat.name : `${defaultIcons[idx] || "🏷️"} ${cat.name}`;
     btn.innerHTML = `
-      <span class="cat-btn-name">${escapeHtml(cat.name)}</span>
-      <span class="cat-btn-vat">DPH ${cat.vat_rate} %</span>
+      <span class="cat-btn-name">${escapeHtml(label)}</span>
+      <span class="cat-btn-vat" style="background:rgba(${r},${g},${b},0.18);color:rgb(${Math.round(r*0.55)},${Math.round(g*0.55)},${Math.round(b*0.55)});">${cat.vat_rate} % DPH</span>
     `;
     btn.onclick = () => addEntryToCart(cat);
     grid.appendChild(btn);
-  }
+  });
 }
 
 function renderCalc() {
@@ -241,12 +275,14 @@ function renderCalc() {
 
 function handleCalcKey(key) {
   if (key === "CLEAR") {
+    playClickSound(440);
     state.calcQty = null;
     state.calcInput = "";
     renderCalc();
     return;
   }
   if (key === "BACK") {
+    playClickSound(520);
     if (state.calcInput.length > 0) {
       state.calcInput = state.calcInput.slice(0, -1);
     } else if (state.calcQty !== null) {
@@ -257,6 +293,7 @@ function handleCalcKey(key) {
     return;
   }
   if (key === "MUL") {
+    playClickSound(780);
     const qty = parseInt(state.calcInput || "0", 10);
     if (qty > 0 && qty <= 9999 && state.calcQty === null) {
       state.calcQty = qty;
@@ -266,6 +303,7 @@ function handleCalcKey(key) {
     return;
   }
   // Číslice 0-9
+  playClickSound(680);
   if (state.calcInput.length >= 6) return;
   if (state.calcInput === "" && key === "0") return;
   state.calcInput += key;
@@ -282,11 +320,13 @@ function newRequestId() {
 function addEntryToCart(category) {
   const num = parseInt(state.calcInput || "0", 10);
   if (num <= 0) {
+    playClickSound(320, 0.07);
     const box = $("#calc-display-box");
     box.classList.add("shake");
     setTimeout(() => box.classList.remove("shake"), 260);
     return;
   }
+  playClickSound(920, 0.04);
   const qty = state.calcQty !== null ? state.calcQty : 1;
   if (!state.cartRequestId) {
     state.cartRequestId = newRequestId();
@@ -349,16 +389,17 @@ function renderCart() {
       row.innerHTML = `
         <div class="cart-item-info">
           <div class="cart-item-title">
+            <span class="cart-item-idx">#${idx + 1}</span>
             <span>${escapeHtml(item.category_name)}</span>
             <span class="vat-tag">${item.vat_rate}%</span>
           </div>
           <div class="cart-item-sub">
-            ${item.quantity} × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč
+            ${item.quantity} ks × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč • DPH ${item.vat_rate} %
           </div>
         </div>
         <div class="cart-item-right">
           <div class="cart-item-total">${lt.lineSub.toLocaleString("cs-CZ")} Kč</div>
-          <button class="item-act-btn del" title="Odebrat" data-act="del" data-idx="${idx}">✕</button>
+          <button class="pos-btn item-act-btn del" title="Odebrat" data-act="del" data-idx="${idx}">×</button>
         </div>
       `;
       list.appendChild(row);
@@ -513,6 +554,15 @@ function openStornoModal(receipt) {
   $("#storno-desc").textContent = `Vystaví záporný storno doklad k ${receipt.receipt_no} na částku -${fmtKcWhole(
     receipt.total_halere
   )}. Původní doklad zůstane nezměněný v historii.`;
+  const warnEl = $("#storno-date-warn");
+  if (warnEl) {
+    if (receipt.business_date && state.today && receipt.business_date !== state.today) {
+      warnEl.textContent = `Pozor: Stornujete doklad z jiného dne (${receipt.business_date}). Storno se zaúčtuje do dnešního dne (${state.today}) s vazbou na původní doklad a původní uzávěrka zůstane zachována.`;
+      warnEl.classList.remove("hidden");
+    } else {
+      warnEl.classList.add("hidden");
+    }
+  }
   $("#storno-reason").value = "";
   $("#modal-storno").classList.remove("hidden");
 }

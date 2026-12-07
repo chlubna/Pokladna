@@ -449,6 +449,7 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
                 "Celkem 12% (Kč)",
                 "Celkem 0% (Kč)",
                 "Storno dokladu",
+                "Datum původního dokladu",
                 "Důvod storna",
             ]
         )
@@ -479,6 +480,7 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
                     _csv_num(v12["gross_halere"]),
                     _csv_num(v0["gross_halere"]),
                     r.get("storno_of_no") or "",
+                    r.get("storno_of_date") or "",
                     r.get("storno_reason") or "",
                 ]
             )
