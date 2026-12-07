@@ -11,6 +11,7 @@ const state = {
   cart: [],             // [{ category_id, category_name, vat_rate, quantity, unit_price_kc }]
   cartRequestId: null,  // idempotency klíč pro aktuální košík
   isSubmittingSale: false,
+  pendingSalePromise: null,
   isSubmittingStorno: false,
   isSubmittingZ: false,
   // Cash modal
@@ -107,7 +108,7 @@ function escapeHtml(str) {
 
 async function api(url, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { cache: "no-store", ...options, headers });
   if (!res.ok) {
     let detail = `Chyba ${res.status}`;
     try {
@@ -253,10 +254,19 @@ function getCategoryTheme(hex) {
   };
 }
 
+function pickCategoryIcon(name, idx) {
+  const n = (name || "").toLowerCase();
+  if (/potravin|čokol|cokol|sladk|bonbon|pralink/.test(n)) return "🍫";
+  if (/řezan|rezan/.test(n)) return "🌹";
+  if (/živ|ziv|hrnkov|pokojov|rostlin/.test(n)) return "🪴";
+  if (/vazb/.test(n)) return "💐";
+  if (/dekor|ostatn|dárk|dark/.test(n)) return "🎁";
+  return ["🌹", "🪴", "🍫", "🎁"][idx] || "🏷️";
+}
+
 function renderCategories() {
   const grid = $("#category-grid");
   grid.innerHTML = "";
-  const defaultIcons = ["🌹", "🪴", "💐", "🎁"];
   state.categories.forEach((cat, idx) => {
     const btn = document.createElement("button");
     btn.className = "pos-btn cat-btn";
@@ -266,7 +276,7 @@ function renderCategories() {
     btn.style.color = t.text;
 
     const hasEmoji = /^[\p{Emoji}]/u.test(cat.name);
-    const label = hasEmoji ? cat.name : `${defaultIcons[idx] || "🏷️"} ${cat.name}`;
+    const label = hasEmoji ? cat.name : `${pickCategoryIcon(cat.name, idx)} ${cat.name}`;
     btn.innerHTML = `
       <span class="cat-btn-name">${escapeHtml(label)}</span>
       <span class="cat-btn-vat" style="background:${t.badgeBg};color:${t.badgeText};">${cat.vat_rate} % DPH</span>
@@ -494,37 +504,49 @@ async function submitSale(paymentMethod, cashTenderedKc = null) {
     client_request_id: state.cartRequestId,
   };
 
-  try {
-    const receipt = await api("/api/receipts", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
+  const salePromise = (async () => {
+    try {
+      const receipt = await api("/api/receipts", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
 
-    state.cart = [];
-    state.cartRequestId = null;
-    renderCart();
+      state.cart = [];
+      state.cartRequestId = null;
+      renderCart();
 
-    const changeNote =
-      paymentMethod === "cash" && receipt.cash_change_halere > 0
-        ? ` • Vrátit: ${fmtKcWhole(receipt.cash_change_halere)}`
-        : "";
-    const printWarn =
-      receipt.print_result?.status === "error"
-        ? ` (Pozor: chyba tisku: ${receipt.print_result.error_message})`
-        : "";
+      if ($("#view-receipts").classList.contains("active")) {
+        loadReceipts();
+      } else if ($("#view-reports").classList.contains("active")) {
+        loadReports();
+      }
 
-    showToast(`Doklad ${receipt.receipt_no} uložen${changeNote}${printWarn}`, {
-      error: receipt.print_result?.status === "error",
-      duration: 6500,
-      actionLabel: "Náhled účtenky",
-      onAction: () => openReceiptPreviewModal(receipt),
-    });
-  } catch (err) {
-    showToast(err.message, { error: true });
-  } finally {
-    state.isSubmittingSale = false;
-    setPayButtonsDisabled(false);
-  }
+      const changeNote =
+        paymentMethod === "cash" && receipt.cash_change_halere > 0
+          ? ` • Vrátit: ${fmtKcWhole(receipt.cash_change_halere)}`
+          : "";
+      const printWarn =
+        receipt.print_result?.status === "error"
+          ? ` (Pozor: chyba tisku: ${receipt.print_result.error_message})`
+          : "";
+
+      showToast(`Doklad ${receipt.receipt_no} uložen${changeNote}${printWarn}`, {
+        error: receipt.print_result?.status === "error",
+        duration: 6500,
+        actionLabel: "Náhled účtenky",
+        onAction: () => openReceiptPreviewModal(receipt),
+      });
+    } catch (err) {
+      showToast(err.message, { error: true });
+    } finally {
+      state.isSubmittingSale = false;
+      state.pendingSalePromise = null;
+      setPayButtonsDisabled(false);
+    }
+  })();
+
+  state.pendingSalePromise = salePromise;
+  await salePromise;
 }
 
 /* ==================== NÁHLED DOKLADU / STORNO / KOPIE ==================== */
@@ -920,11 +942,14 @@ async function saveSettings() {
 
 /* ==================== NAVIGACE & EVENTY ==================== */
 
-function switchView(viewName) {
+async function switchView(viewName) {
   $$(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.view === viewName));
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewName}`));
   if (viewName !== "settings") {
     state.unlockedPin = null;
+  }
+  if (state.pendingSalePromise && (viewName === "receipts" || viewName === "reports")) {
+    await state.pendingSalePromise;
   }
   if (viewName === "receipts") loadReceipts();
   if (viewName === "reports") loadReports();
