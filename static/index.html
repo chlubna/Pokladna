@@ -9,7 +9,7 @@
   <title>Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -352,35 +352,40 @@
         </div>
       </div>
 
-      <button id="btn-cash-exact" class="btn-cash-exact">Přesně — Zaplatit 0 Kč</button>
+      <div class="cash-modal-body">
+        <div class="cash-modal-left">
+          <div class="cash-quick-bills">
+            <button class="bill-btn" data-bill="100">100 Kč</button>
+            <button class="bill-btn" data-bill="200">200 Kč</button>
+            <button class="bill-btn" data-bill="500">500 Kč</button>
+            <button class="bill-btn" data-bill="1000">1 000 Kč</button>
+            <button class="bill-btn" data-bill="2000">2 000 Kč</button>
+            <button class="bill-btn bill-add" data-add="50">+50</button>
+            <button class="bill-btn bill-add" data-add="100">+100</button>
+            <button class="bill-btn bill-clear" id="btn-cash-clear">Smazat</button>
+          </div>
 
-      <div class="cash-quick-bills">
-        <button class="bill-btn" data-bill="100">100 Kč</button>
-        <button class="bill-btn" data-bill="200">200 Kč</button>
-        <button class="bill-btn" data-bill="500">500 Kč</button>
-        <button class="bill-btn" data-bill="1000">1 000 Kč</button>
-        <button class="bill-btn" data-bill="2000">2 000 Kč</button>
-        <button class="bill-btn bill-add" data-add="50">+50</button>
-        <button class="bill-btn bill-add" data-add="100">+100</button>
-        <button class="bill-btn bill-clear" id="btn-cash-clear">Smazat</button>
+          <div class="cash-numpad">
+            <button class="cnum-btn" data-ckey="7">7</button>
+            <button class="cnum-btn" data-ckey="8">8</button>
+            <button class="cnum-btn" data-ckey="9">9</button>
+            <button class="cnum-btn" data-ckey="4">4</button>
+            <button class="cnum-btn" data-ckey="5">5</button>
+            <button class="cnum-btn" data-ckey="6">6</button>
+            <button class="cnum-btn" data-ckey="1">1</button>
+            <button class="cnum-btn" data-ckey="2">2</button>
+            <button class="cnum-btn" data-ckey="3">3</button>
+            <button class="cnum-btn" data-ckey="0">0</button>
+            <button class="cnum-btn" data-ckey="00">00</button>
+            <button class="cnum-btn" data-ckey="BACK">⌫</button>
+          </div>
+        </div>
+
+        <div class="cash-modal-right">
+          <button id="btn-cash-exact" class="btn-cash-exact">Přesně — Zaplatit 0 Kč</button>
+          <button id="btn-cash-confirm" class="btn-primary btn-cash-confirm-tall">Dokončit platbu hotově<br /><small>tisk + otevřít šuplík</small></button>
+        </div>
       </div>
-
-      <div class="cash-numpad">
-        <button class="cnum-btn" data-ckey="7">7</button>
-        <button class="cnum-btn" data-ckey="8">8</button>
-        <button class="cnum-btn" data-ckey="9">9</button>
-        <button class="cnum-btn" data-ckey="4">4</button>
-        <button class="cnum-btn" data-ckey="5">5</button>
-        <button class="cnum-btn" data-ckey="6">6</button>
-        <button class="cnum-btn" data-ckey="1">1</button>
-        <button class="cnum-btn" data-ckey="2">2</button>
-        <button class="cnum-btn" data-ckey="3">3</button>
-        <button class="cnum-btn" data-ckey="0">0</button>
-        <button class="cnum-btn" data-ckey="00">00</button>
-        <button class="cnum-btn" data-ckey="BACK">⌫</button>
-      </div>
-
-      <button id="btn-cash-confirm" class="btn-primary btn-full">Dokončit platbu hotově a otevřít šuplík</button>
     </div>
   </div>
 
@@ -488,6 +493,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>
