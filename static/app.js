@@ -563,16 +563,33 @@ function toggleMobileCartDrawer(open) {
 
 function applyUiMode() {
   const pref = state.uiModePref;
-  let isMobile = false;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const shortLandscape = h < 520 && w > h;
+
+  let isMobilePortrait = false;
+  let isMobileLandscape = false;
+
   if (pref === "mobile") {
-    isMobile = true;
+    if (shortLandscape) {
+      isMobileLandscape = true;
+    } else {
+      isMobilePortrait = true;
+    }
   } else if (pref === "tablet") {
-    isMobile = false;
+    isMobilePortrait = false;
+    isMobileLandscape = false;
   } else {
-    isMobile = window.innerWidth < 820 || (window.innerWidth < 960 && window.innerHeight > window.innerWidth);
+    if (shortLandscape) {
+      isMobileLandscape = true;
+    } else if (w < 820 || (w < 960 && h > w)) {
+      isMobilePortrait = true;
+    }
   }
-  document.body.classList.toggle("mobile-ui", isMobile);
-  if (!isMobile && state.mobileCartOpen) {
+
+  document.body.classList.toggle("mobile-ui", isMobilePortrait);
+  document.body.classList.toggle("mobile-landscape", isMobileLandscape);
+  if (!isMobilePortrait && state.mobileCartOpen) {
     toggleMobileCartDrawer(false);
   }
 }
@@ -1527,16 +1544,65 @@ function wireEvents() {
   $$(".pin-btn").forEach((b) => (b.onclick = () => handlePinKey(b.dataset.pkey)));
   $$("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.dataset.close)));
 
-  // Spořič obrazovky: ruční spuštění klepnutím na hodiny, probuzení lehkým potažením prstu (bez propadlého kliku)
+  // Spořič obrazovky: ruční spuštění klepnutím na hodiny, probuzení lehkým potažením (touch i pointer) nebo dvojklikem
   $("#live-clock").onclick = () => showScreensaver();
   const ssEl = $("#screensaver");
   let swipeStart = null;
   let blockClicksUntil = 0;
+  let lastSsTap = 0;
+
+  const wakeScreensaverSafe = (e) => {
+    swipeStart = null;
+    blockClicksUntil = Date.now() + 450;
+    if (e && e.cancelable) e.preventDefault();
+    if (e) e.stopPropagation();
+    hideScreensaver();
+  };
+
+  ssEl.addEventListener(
+    "touchstart",
+    (e) => {
+      if (!state.screensaverActive) return;
+      const t = e.touches[0];
+      if (t) swipeStart = { x: t.clientX, y: t.clientY };
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+    },
+    { passive: false }
+  );
+  ssEl.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!state.screensaverActive || !swipeStart) return;
+      const t = e.touches[0];
+      if (!t) return;
+      const dist = Math.hypot(t.clientX - swipeStart.x, t.clientY - swipeStart.y);
+      if (dist >= 16) {
+        wakeScreensaverSafe(e);
+      }
+    },
+    { passive: false }
+  );
+  ssEl.addEventListener(
+    "touchend",
+    (e) => {
+      if (!state.screensaverActive) return;
+      swipeStart = null;
+      const now = Date.now();
+      if (now - lastSsTap < 400) {
+        lastSsTap = 0;
+        wakeScreensaverSafe(e);
+      } else {
+        lastSsTap = now;
+      }
+    },
+    { passive: false }
+  );
 
   ssEl.addEventListener(
     "pointerdown",
     (e) => {
-      if (!state.screensaverActive) return;
+      if (!state.screensaverActive || e.pointerType === "touch") return;
       swipeStart = { x: e.clientX, y: e.clientY };
       e.preventDefault();
       e.stopPropagation();
@@ -1546,20 +1612,24 @@ function wireEvents() {
   ssEl.addEventListener(
     "pointermove",
     (e) => {
-      if (!state.screensaverActive || !swipeStart) return;
+      if (!state.screensaverActive || !swipeStart || e.pointerType === "touch") return;
       const dist = Math.hypot(e.clientX - swipeStart.x, e.clientY - swipeStart.y);
-      if (dist >= 24) {
-        swipeStart = null;
-        blockClicksUntil = Date.now() + 450;
-        e.preventDefault();
-        e.stopPropagation();
-        hideScreensaver();
+      if (dist >= 18) {
+        wakeScreensaverSafe(e);
       }
     },
     { passive: false }
   );
-  ssEl.addEventListener("pointerup", () => {
+  ssEl.addEventListener("pointerup", (e) => {
+    if (!state.screensaverActive || e.pointerType === "touch") return;
     swipeStart = null;
+    const now = Date.now();
+    if (now - lastSsTap < 400) {
+      lastSsTap = 0;
+      wakeScreensaverSafe(e);
+    } else {
+      lastSsTap = now;
+    }
   });
   ssEl.addEventListener(
     "click",

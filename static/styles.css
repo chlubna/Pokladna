@@ -1585,6 +1585,7 @@ html, body {
   justify-content: center;
   cursor: pointer;
   padding: 24px;
+  touch-action: none;
 }
 
 .screensaver-inner {
@@ -1959,4 +1960,204 @@ body.mobile-ui .settings-grid .span2,
 body.mobile-ui .settings-save-bar,
 body.mobile-ui .form-grid .span2 {
   grid-column: span 1;
+}
+
+/* =========================================================================
+   MOBIL NA ŠÍŘKU (body.mobile-landscape, výška < 520 px)
+   ========================================================================= */
+body.mobile-landscape .system-guard-bar {
+  display: none;
+}
+
+body.mobile-landscape .topbar {
+  height: 40px;
+  padding: 0 8px;
+  gap: 6px;
+}
+
+body.mobile-landscape .brand {
+  font-size: 13px;
+}
+
+body.mobile-landscape .brand-badge {
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+}
+
+body.mobile-landscape #printer-badge {
+  display: none;
+}
+
+body.mobile-landscape .nav-tabs {
+  padding: 2px;
+  gap: 2px;
+}
+
+body.mobile-landscape .nav-tab {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+body.mobile-landscape .btn-topbar {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+body.mobile-landscape .btn-icon-fs {
+  width: 30px;
+  height: 30px;
+}
+
+body.mobile-landscape .main-area {
+  padding: 6px;
+}
+
+body.mobile-landscape .pos-layout {
+  gap: 8px;
+}
+
+body.mobile-landscape .pos-calc-panel {
+  gap: 5px;
+}
+
+body.mobile-landscape .calc-display {
+  min-height: 44px;
+  padding: 5px 12px;
+  border-radius: 11px;
+}
+
+body.mobile-landscape .calc-kicker {
+  font-size: 9px;
+}
+
+body.mobile-landscape .calc-hint {
+  font-size: 10px;
+}
+
+body.mobile-landscape .calc-value {
+  font-size: 24px;
+}
+
+body.mobile-landscape .category-grid {
+  gap: 5px;
+}
+
+body.mobile-landscape .cat-btn {
+  min-height: 46px;
+  padding: 4px 6px;
+  gap: 2px;
+  border-radius: 11px;
+}
+
+body.mobile-landscape .cat-btn-name {
+  font-size: 12px;
+}
+
+body.mobile-landscape .cat-btn-vat {
+  font-size: 10px;
+  padding: 1px 6px;
+}
+
+body.mobile-landscape .numpad {
+  gap: 5px;
+}
+
+body.mobile-landscape .num-btn {
+  font-size: 20px;
+  border-radius: 10px;
+  border-bottom-width: 2px;
+}
+
+body.mobile-landscape .num-clear,
+body.mobile-landscape .num-fn,
+body.mobile-landscape .num-op {
+  font-size: 17px;
+}
+
+body.mobile-landscape .num-btn small {
+  font-size: 8px;
+  margin-top: 0;
+}
+
+body.mobile-landscape .cart-header {
+  padding: 6px 10px;
+}
+
+body.mobile-landscape .cart-header h2 {
+  font-size: 14px;
+}
+
+body.mobile-landscape .btn-clear-receipt {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+body.mobile-landscape .cart-items {
+  padding: 6px;
+  gap: 5px;
+}
+
+body.mobile-landscape .cart-item {
+  padding: 6px 8px;
+}
+
+body.mobile-landscape .cart-item-title {
+  font-size: 13px;
+}
+
+body.mobile-landscape .cart-item-sub {
+  font-size: 11px;
+}
+
+body.mobile-landscape .cart-item-total {
+  font-size: 15px;
+}
+
+body.mobile-landscape .item-act-btn.del {
+  width: 32px;
+  height: 32px;
+  font-size: 16px;
+}
+
+body.mobile-landscape .cart-footer {
+  padding: 6px 8px;
+  gap: 6px;
+}
+
+body.mobile-landscape .total-card {
+  padding: 5px 10px;
+}
+
+body.mobile-landscape .total-amount {
+  font-size: 22px;
+}
+
+body.mobile-landscape .btn-pay {
+  min-height: 44px;
+  padding: 6px;
+  border-radius: 11px;
+}
+
+body.mobile-landscape .pay-label {
+  font-size: 14px;
+}
+
+body.mobile-landscape .pay-sub {
+  display: none;
+}
+
+body.mobile-landscape .screensaver-time {
+  font-size: clamp(72px, 20vw, 130px);
+}
+
+body.mobile-landscape .screensaver-date {
+  margin-top: 8px;
+  font-size: 20px;
+}
+
+body.mobile-landscape .screensaver-namedays {
+  margin-top: 10px;
+  font-size: 16px;
+  gap: 3px;
 }
