@@ -1,0 +1,3 @@
+# Seiko Epson Corp. TM-T88V (USB thermal receipt printer + Virtuos C410 cash drawer)
+# Trvala prava pro uzivatele pokladna a stabilni symlink /dev/epson-tm-t88v bez ohledu na USB port
+SUBSYSTEM=="usbmisc", SUBSYSTEMS=="usb", ATTRS{idVendor}=="04b8", ATTRS{idProduct}=="0e02", OWNER="pokladna", GROUP="lp", MODE="0660", SYMLINK+="epson-tm-t88v"
