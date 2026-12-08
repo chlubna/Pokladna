@@ -1,0 +1,11 @@
+[Unit]
+Description=Pokladna EET 2.0 daily certificate renewal and queue check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pokladna
+Group=pokladna
+WorkingDirectory=/opt/pokladna/app
+ExecStart=/opt/pokladna/venv/bin/python /opt/pokladna/app/scripts/eet_maintenance.py

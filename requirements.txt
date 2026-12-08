@@ -2,3 +2,7 @@ fastapi
 uvicorn
 pytest
 httpx
+lxml
+cryptography
+PyJWT
+python-multipart

@@ -320,6 +320,26 @@ class Database:
             ri_cols = {r["name"] for r in conn.execute("PRAGMA table_info(receipt_items)").fetchall()}
             if "custom_name" not in ri_cols:
                 conn.execute("ALTER TABLE receipt_items ADD COLUMN custom_name TEXT;")
+            # Bezpečná migrace pro eet_submissions (EET 2.0 fronta + POK)
+            eet_cols = {r["name"] for r in conn.execute("PRAGMA table_info(eet_submissions)").fetchall()}
+            eet_migrations = [
+                ("pok", "TEXT"),
+                ("uuid_zpravy", "TEXT"),
+                ("env", "TEXT"),
+                ("attempt_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("next_retry_at_utc", "TEXT"),
+                ("last_error", "TEXT"),
+                ("http_status", "INTEGER"),
+                ("transaction_id", "TEXT"),
+                ("is_test", "INTEGER NOT NULL DEFAULT 0"),
+            ]
+            for col_name, col_def in eet_migrations:
+                if col_name not in eet_cols:
+                    conn.execute(f"ALTER TABLE eet_submissions ADD COLUMN {col_name} {col_def};")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_eet_status_retry "
+                "ON eet_submissions(status, next_retry_at_utc);"
+            )
         finally:
             conn.close()
 
@@ -400,6 +420,18 @@ class Database:
             "smtp_from": s.get("smtp_from", ""),
             "smtp_password_set": bool(s.get("smtp_password", "")),
             "screensaver_minutes": int(s.get("screensaver_minutes", "5") or 0),
+            "eet_enabled": s.get("eet_enabled", "0") == "1",
+            "eet_env": s.get("eet_env", "playground") or "playground",
+            "eet_eic": s.get("eet_eic", ""),
+            "eet_id_jednotky": s.get("eet_id_jednotky", "11") or "11",
+            "eet_id_pokl": s.get("eet_id_pokl", "POKLADNA-1") or "POKLADNA-1",
+            "eet_cert_path": s.get("eet_cert_path", ""),
+            "eet_cert_password_set": bool(s.get("eet_cert_password", "")),
+            "eet_auto_renew": s.get("eet_auto_renew", "1") == "1",
+            "eet_renew_days_before": int(s.get("eet_renew_days_before", "21") or 21),
+            "eet_last_renew_status": s.get("eet_last_renew_status", ""),
+            "eet_last_renew_error": s.get("eet_last_renew_error", ""),
+            "eet_last_renew_at": s.get("eet_last_renew_at", ""),
         }
 
     def verify_pin(self, pin: str) -> bool:
@@ -462,13 +494,22 @@ class Database:
             "smtp_password",
             "smtp_from",
             "screensaver_minutes",
+            "eet_enabled",
+            "eet_env",
+            "eet_eic",
+            "eet_id_jednotky",
+            "eet_id_pokl",
+            "eet_cert_path",
+            "eet_cert_password",
+            "eet_auto_renew",
+            "eet_renew_days_before",
         }
         utc_now, _, _ = now_timestamps()
         with self.transaction() as conn:
             for key, raw_val in settings_patch.items():
                 if key not in allowed_keys:
                     continue
-                if key == "smtp_password" and str(raw_val).strip() == "":
+                if key in ("smtp_password", "eet_cert_password") and str(raw_val).strip() == "":
                     # Prázdné pole hesla zachová stávající uložené heslo
                     continue
                 if isinstance(raw_val, bool):
@@ -477,6 +518,8 @@ class Database:
                     val = str(raw_val).strip()
                 if key == "printer_mode" and val not in ("mock", "epson_usb"):
                     raise ValueError("Neplatný režim tiskárny.")
+                if key == "eet_env" and val not in ("playground", "production"):
+                    raise ValueError("Neplatné EET prostředí (povoleno playground nebo production).")
                 conn.execute(
                     "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES (?, ?, ?)",
                     (key, val, utc_now),
@@ -714,12 +757,14 @@ class Database:
                     (receipt_id, v.vat_rate, v.net_halere, v.vat_halere, v.gross_halere),
                 )
 
+            eet_enabled = settings_map.get("eet_enabled", "0") == "1"
+            eet_env = settings_map.get("eet_env", "playground") or "playground"
             conn.execute(
                 """
-                INSERT INTO eet_submissions(receipt_id, status, created_at_utc)
-                VALUES (?, 'DISABLED', ?)
+                INSERT INTO eet_submissions(receipt_id, status, env, created_at_utc, next_retry_at_utc)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (receipt_id, utc_now),
+                (receipt_id, "PENDING" if eet_enabled else "DISABLED", eet_env, utc_now, utc_now if eet_enabled else None),
             )
 
             self._log_audit(
@@ -848,9 +893,14 @@ class Database:
                     (storno_id, v["vat_rate"], -v["net_halere"], -v["vat_halere"], -v["gross_halere"]),
                 )
 
+            eet_enabled = settings_map.get("eet_enabled", "0") == "1"
+            eet_env = settings_map.get("eet_env", "playground") or "playground"
             conn.execute(
-                "INSERT INTO eet_submissions(receipt_id, status, created_at_utc) VALUES (?, 'DISABLED', ?)",
-                (storno_id, utc_now),
+                """
+                INSERT INTO eet_submissions(receipt_id, status, env, created_at_utc, next_retry_at_utc)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (storno_id, "PENDING" if eet_enabled else "DISABLED", eet_env, utc_now, utc_now if eet_enabled else None),
             )
 
             self._log_audit(
@@ -909,12 +959,24 @@ class Database:
                 ).fetchall()
             ]
 
+            eet_row = conn.execute(
+                """
+                SELECT status, pok, uuid_zpravy, env, attempt_count, created_at_utc,
+                       sent_at_utc, last_error, http_status, transaction_id, is_test
+                FROM eet_submissions
+                WHERE receipt_id = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (receipt_id,),
+            ).fetchone()
+
             data = dict(row)
             data["shop"] = json.loads(data.pop("shop_snapshot_json"))
             data["items"] = items
             data["vat_summary"] = vat_summary
             data["prints"] = prints
             data["is_stornoed"] = data["storno_by_id"] is not None
+            data["eet"] = dict(eet_row) if eet_row else None
             return data
 
     def list_receipts(
@@ -944,10 +1006,15 @@ class Database:
                    s.id AS storno_by_id, s.receipt_no AS storno_by_no,
                    orig.receipt_no AS storno_of_no,
                    (SELECT COUNT(*) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_count,
-                   (SELECT GROUP_CONCAT(COALESCE(NULLIF(ri.custom_name, ''), ri.category_name), ', ') FROM receipt_items ri WHERE ri.receipt_id = r.id) AS items_preview
+                   (SELECT GROUP_CONCAT(COALESCE(NULLIF(ri.custom_name, ''), ri.category_name), ', ') FROM receipt_items ri WHERE ri.receipt_id = r.id) AS items_preview,
+                   e.status AS eet_status, e.pok AS eet_pok, e.last_error AS eet_error,
+                   e.attempt_count AS eet_attempts, e.is_test AS eet_is_test
             FROM receipts r
             LEFT JOIN receipts s ON s.storno_of_id = r.id
             LEFT JOIN receipts orig ON orig.id = r.storno_of_id
+            LEFT JOIN eet_submissions e ON e.id = (
+                SELECT MAX(e2.id) FROM eet_submissions e2 WHERE e2.receipt_id = r.id
+            )
             {where_sql}
             ORDER BY r.id DESC
             LIMIT ?
@@ -1523,3 +1590,125 @@ class Database:
         with self.read() as conn:
             row = conn.execute("PRAGMA journal_mode;").fetchone()
             return str(row[0]) if row else "unknown"
+
+    def set_setting(self, key: str, value: str) -> None:
+        utc_now, _, _ = now_timestamps()
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES (?, ?, ?)",
+                (key, str(value), utc_now),
+            )
+
+    def get_due_eet_submissions(self, limit: int = 20) -> list[dict[str, Any]]:
+        utc_now, _, _ = now_timestamps()
+        with self.read() as conn:
+            rows = conn.execute(
+                """
+                SELECT e.id AS submission_id, e.receipt_id, e.status, e.attempt_count,
+                       e.created_at_utc AS submission_created_utc,
+                       r.receipt_no, r.doc_type, r.created_at_local, r.total_halere
+                FROM eet_submissions e
+                JOIN receipts r ON r.id = e.receipt_id
+                WHERE e.status = 'PENDING'
+                  AND (e.next_retry_at_utc IS NULL OR e.next_retry_at_utc <= ?)
+                ORDER BY e.id ASC
+                LIMIT ?
+                """,
+                (utc_now, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_eet_submission(
+        self,
+        submission_id: int,
+        *,
+        status: str,
+        env: str,
+        attempt_count: int,
+        uuid_zpravy: str | None = None,
+        pok: str | None = None,
+        sent_at_utc: str | None = None,
+        next_retry_at_utc: str | None = None,
+        last_error: str | None = None,
+        http_status: int | None = None,
+        transaction_id: str | None = None,
+        is_test: bool = False,
+        response_json: str | None = None,
+    ) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE eet_submissions
+                SET status = ?,
+                    env = ?,
+                    attempt_count = ?,
+                    uuid_zpravy = COALESCE(?, uuid_zpravy),
+                    pok = COALESCE(?, pok),
+                    sent_at_utc = COALESCE(?, sent_at_utc),
+                    next_retry_at_utc = ?,
+                    last_error = ?,
+                    http_status = COALESCE(?, http_status),
+                    transaction_id = COALESCE(?, transaction_id),
+                    is_test = ?,
+                    response_json = COALESCE(?, response_json)
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    env,
+                    attempt_count,
+                    uuid_zpravy,
+                    pok,
+                    sent_at_utc,
+                    next_retry_at_utc,
+                    last_error,
+                    http_status,
+                    transaction_id,
+                    1 if is_test else 0,
+                    response_json,
+                    submission_id,
+                ),
+            )
+
+    def requeue_eet_submission(self, receipt_id: int) -> dict[str, Any]:
+        utc_now, _, _ = now_timestamps()
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT id, status FROM eet_submissions WHERE receipt_id = ? ORDER BY id DESC LIMIT 1",
+                (receipt_id,),
+            ).fetchone()
+            if not row:
+                raise LookupError("Záznam EET pro tento doklad nebyl nalezen.")
+            if row["status"] == "SENT":
+                raise ValueError("Doklad již byl úspěšně odeslán do EET.")
+            conn.execute(
+                """
+                UPDATE eet_submissions
+                SET status = 'PENDING',
+                    next_retry_at_utc = ?,
+                    last_error = NULL
+                WHERE id = ?
+                """,
+                (utc_now, int(row["id"])),
+            )
+            self._log_audit(conn, "EET_REQUEUED", {"receipt_id": receipt_id, "submission_id": int(row["id"])}, ref_id=receipt_id)
+            return {"submission_id": int(row["id"]), "receipt_id": receipt_id, "status": "PENDING"}
+
+    def get_eet_queue_stats(self) -> dict[str, Any]:
+        with self.read() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS pending_count,
+                    SUM(CASE WHEN status = 'ERROR' THEN 1 ELSE 0 END) AS error_count,
+                    SUM(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END) AS sent_count,
+                    MIN(CASE WHEN status IN ('PENDING', 'ERROR') THEN created_at_utc ELSE NULL END) AS oldest_unsent_utc
+                FROM eet_submissions
+                """
+            ).fetchone()
+            return {
+                "pending_count": int(row["pending_count"] or 0),
+                "error_count": int(row["error_count"] or 0),
+                "sent_count": int(row["sent_count"] or 0),
+                "oldest_unsent_utc": row["oldest_unsent_utc"],
+            }

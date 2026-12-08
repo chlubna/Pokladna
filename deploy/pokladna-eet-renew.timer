@@ -1,0 +1,9 @@
+[Unit]
+Description=Run Pokladna EET 2.0 certificate renewal and alert check daily at 04:00
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

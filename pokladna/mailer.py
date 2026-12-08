@@ -87,9 +87,10 @@ def send_email_smtp(
     subject: str,
     body_text: str,
     attachment: tuple[str, bytes, str] | None = None,
+    recipients_override: list[str] | None = None,
 ) -> list[str]:
-    """Odešle e-mail na nakonfigurované adresy (report_email_1, report_email_2)."""
-    recipients = get_recipients(settings)
+    """Odešle e-mail na nakonfigurované adresy (nebo na recipients_override)."""
+    recipients = recipients_override if recipients_override is not None else get_recipients(settings)
     if not recipients:
         raise ValueError("Není nastavena žádná cílová e-mailová adresa.")
 

@@ -5,12 +5,15 @@ from __future__ import annotations
 import csv
 import io
 import json
+import threading
+import time
 import urllib.request
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -18,6 +21,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .config import APP_DIR, LOCAL_TZ
 from .db import Database
+from .eet.service import EetService
 from .mailer import build_receipts_csv_bytes, send_email_smtp
 from .printer import (
     PrinterService,
@@ -93,14 +97,62 @@ class SettingsUpdateIn(BaseModel):
     smtp_password: str | None = None
     smtp_from: str | None = None
     screensaver_minutes: int | None = Field(None, ge=0, le=120)
+    eet_enabled: bool | None = None
+    eet_env: Literal["playground", "production"] | None = None
+    eet_eic: str | None = None
+    eet_id_jednotky: str | None = None
+    eet_id_pokl: str | None = None
+    eet_cert_password: str | None = None
+    eet_auto_renew: bool | None = None
+    eet_renew_days_before: int | None = Field(None, ge=1, le=60)
     categories: list[CategoryUpdateIn] | None = None
 
 
-def create_app(db: Database | None = None, printer: PrinterService | None = None) -> FastAPI:
+def create_app(
+    db: Database | None = None,
+    printer: PrinterService | None = None,
+    eet_service: EetService | None = None,
+    start_eet_worker: bool = True,
+) -> FastAPI:
     database = db or Database()
     printer_svc = printer or PrinterService()
+    eet_svc = eet_service or EetService(database)
 
-    app = FastAPI(title="Pokladna", version=__version__)
+    worker_stop = threading.Event()
+    worker_wake = threading.Event()
+
+    def _eet_worker_loop() -> None:
+        last_maint = 0.0
+        while not worker_stop.is_set():
+            try:
+                eet_svc.process_queue_once(limit=20)
+            except Exception:
+                pass
+            now_mono = time.monotonic()
+            if now_mono - last_maint >= 300.0:
+                last_maint = now_mono
+                try:
+                    eet_svc.check_alerts_and_maintenance()
+                except Exception:
+                    pass
+            worker_wake.wait(timeout=5.0)
+            worker_wake.clear()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        thread: threading.Thread | None = None
+        if start_eet_worker:
+            thread = threading.Thread(target=_eet_worker_loop, name="eet-queue-worker", daemon=True)
+            thread.start()
+        try:
+            yield
+        finally:
+            if thread is not None:
+                worker_stop.set()
+                worker_wake.set()
+                thread.join(timeout=2.0)
+
+    app = FastAPI(title="Pokladna", version=__version__, lifespan=lifespan)
     static_dir = APP_DIR / "static"
     if static_dir.exists():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
@@ -171,6 +223,7 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
             "categories": database.get_categories(),
             "settings": database.get_public_settings(),
             "today_summary": database.compute_period_summary(date_from=today, date_to=today),
+            "eet_status": eet_svc.get_status_summary(),
         }
 
     @app.post("/api/pin/verify")
@@ -199,6 +252,8 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
         receipt["preview_text"] = preview
 
         if created:
+            # Okamžitě probuď asynchronní EET worker na pozadí (bez zdržení prodeje)
+            worker_wake.set()
             open_drawer = receipt["payment_method"] == "cash"
             if body.print_receipt:
                 pr = printer_svc.print_text(preview, settings, open_drawer=open_drawer)
@@ -269,6 +324,7 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        worker_wake.set()
 
         settings = database.get_public_settings()
         preview = format_receipt_text(storno, width=settings["printer_width"], is_copy=False)
@@ -569,6 +625,7 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
             "backups": database.list_backups(),
             "journal_mode": database.get_wal_status(),
             "db_path": str(database.db_path),
+            "eet_status": eet_svc.get_status_summary(),
         }
 
     @app.put("/api/settings")
@@ -625,6 +682,69 @@ def create_app(db: Database | None = None, printer: PrinterService | None = None
         require_pin("pin_protect_settings", x_pos_pin)
         info = database.create_backup()
         return {"backup": info, "backups": database.list_backups()}
+
+    @app.get("/api/eet/status")
+    def get_eet_status() -> dict[str, Any]:
+        return eet_svc.get_status_summary()
+
+    @app.post("/api/eet/verify")
+    def verify_eet_connection(x_pos_pin: str | None = Header(default=None)) -> dict[str, Any]:
+        require_pin("pin_protect_settings", x_pos_pin)
+        try:
+            return eet_svc.verify_connection()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/eet/cert/upload")
+    async def upload_eet_cert(
+        file: UploadFile = File(...),
+        password: str = Form(...),
+        x_pos_pin: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        require_pin("pin_protect_settings", x_pos_pin)
+        content = await file.read()
+        try:
+            res = eet_svc.upload_certificate(file.filename or "cert.p12", content, password)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        worker_wake.set()
+        res["eet_status"] = eet_svc.get_status_summary()
+        return res
+
+    @app.post("/api/eet/cert/renew")
+    def renew_eet_cert(
+        force: bool = Query(True),
+        x_pos_pin: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        require_pin("pin_protect_settings", x_pos_pin)
+        try:
+            res = eet_svc.renew_certificate_now(force=force)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        res["eet_status"] = eet_svc.get_status_summary()
+        return res
+
+    @app.post("/api/eet/queue/process")
+    def process_eet_queue() -> dict[str, Any]:
+        res = eet_svc.process_queue_once(limit=50)
+        res["eet_status"] = eet_svc.get_status_summary()
+        return res
+
+    @app.post("/api/receipts/{receipt_id}/eet/retry")
+    def retry_receipt_eet(receipt_id: int) -> dict[str, Any]:
+        try:
+            database.requeue_eet_submission(receipt_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        process_res = eet_svc.process_queue_once(limit=20)
+        receipt = database.get_receipt(receipt_id)
+        return {
+            "receipt": receipt,
+            "process_result": process_res,
+            "eet_status": eet_svc.get_status_summary(),
+        }
 
     return app
 

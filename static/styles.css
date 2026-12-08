@@ -2161,3 +2161,103 @@ body.mobile-landscape .screensaver-namedays {
   font-size: 16px;
   gap: 3px;
 }
+
+/* ==================== EET 2.0 STAV, NASTAVENÍ A SPOŘIČ ==================== */
+
+.status-pill.pill-warn {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.status-pill.pill-err {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.6);
+}
+
+.badge-warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.badge-err {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.eet-status-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  font-size: 13px;
+  color: #1e293b;
+  line-height: 1.45;
+}
+
+.eet-status-box.is-error {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.eet-upload-row {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.eet-upload-row input[type="file"],
+.eet-upload-row input[type="password"] {
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 14px;
+  background: #fff;
+}
+
+.preview-eet-box {
+  margin: 0 0 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  font-size: 13px;
+  color: #0f172a;
+  word-break: break-all;
+}
+
+.preview-eet-box.is-err {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.screensaver-eet-alerts {
+  max-width: min(86vw, 760px);
+  margin: 0 auto 14px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+  font-size: clamp(13px, 1.55vw, 17px);
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.ss-alert-line {
+  display: inline-block;
+}
+
+.ss-alert-red {
+  color: #f87171;
+}
+
+.ss-alert-blue {
+  color: #60a5fa;
+  margin-left: 6px;
+}

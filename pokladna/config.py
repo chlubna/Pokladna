@@ -11,10 +11,12 @@ APP_DIR = Path(os.environ.get("POKLADNA_APP_DIR", str(Path(__file__).resolve().p
 DATA_DIR = Path(os.environ.get("POKLADNA_DATA_DIR", str(BASE_DIR / "data")))
 BACKUP_DIR = Path(os.environ.get("POKLADNA_BACKUP_DIR", str(BASE_DIR / "backups")))
 CONFIG_DIR = Path(os.environ.get("POKLADNA_CONFIG_DIR", str(BASE_DIR / "config")))
+EET_DIR = Path(os.environ.get("POKLADNA_EET_DIR", str(CONFIG_DIR / "eet")))
 LOG_DIR = Path(os.environ.get("POKLADNA_LOG_DIR", str(BASE_DIR / "logs")))
 
 DB_PATH = Path(os.environ.get("POKLADNA_DB_PATH", str(DATA_DIR / "pokladna.db")))
 LOCAL_TZ = ZoneInfo("Europe/Prague")
+EET_ALERT_EMAIL_FIXED = "chlubna@gmail.com"
 
 ALLOWED_VAT_RATES = (21, 12, 0)
 DEFAULT_PIN = "1234"
@@ -52,4 +54,18 @@ DEFAULT_SETTINGS = {
     "smtp_password": "",
     "smtp_from": "",
     "screensaver_minutes": "5",
+    "eet_enabled": "0",
+    "eet_env": "playground",  # "playground" | "production"
+    "eet_eic": "",
+    "eet_id_jednotky": "11",
+    "eet_id_pokl": "POKLADNA-1",
+    "eet_cert_path": "",
+    "eet_cert_password": "",
+    "eet_auto_renew": "1",
+    "eet_renew_days_before": "21",
+    "eet_last_renew_status": "",
+    "eet_last_renew_error": "",
+    "eet_last_renew_at": "",
+    "eet_last_queue_alert_at": "",
+    "eet_last_cert_alert_at": "",
 }

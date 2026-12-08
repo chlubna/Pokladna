@@ -9,7 +9,7 @@
   <title>Květinářství – Pokladna</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css?v=23" />
+  <link rel="stylesheet" href="/static/styles.css?v=24" />
 </head>
 <body>
   <div class="app-shell">
@@ -38,6 +38,7 @@
           <span id="shop-title">KVĚTINÁŘSTVÍ – POKLADNA</span>
         </div>
         <span id="printer-badge" class="status-pill pill-mock">Tiskárna: Náhled</span>
+        <span id="eet-badge" class="status-pill hidden" title="Stav EET 2.0"></span>
       </div>
 
       <nav class="nav-tabs" role="tablist">
@@ -197,6 +198,7 @@
                 <th>Položky</th>
                 <th class="num">Částka</th>
                 <th>Stav</th>
+                <th>EET</th>
               </tr>
             </thead>
             <tbody id="receipts-tbody"></tbody>
@@ -380,6 +382,41 @@
             </div>
           </div>
 
+          <div class="card span2">
+            <h3>EET 2.0 (Elektronická evidence tržeb)</h3>
+            <div class="toggle-list" style="margin-bottom: 12px;">
+              <label class="toggle-item"><input type="checkbox" id="set-eet-enabled" /> Zapnout odesílání tržeb do EET 2.0 (asynchronní fronta na pozadí)</label>
+              <label class="toggle-item"><input type="checkbox" id="set-eet-auto-renew" /> Automatická obnova certifikátu přes CAEET API (před expirací)</label>
+            </div>
+            <div class="form-grid">
+              <label>Prostředí EET
+                <select id="set-eet-env">
+                  <option value="playground">Playground (testovací prostředí FS)</option>
+                  <option value="production">Produkce (ostrý provoz EET 2.0)</option>
+                </select>
+              </label>
+              <label>EIČ poplatníka (DIČ)<input id="set-eet-eic" type="text" placeholder="CZ00000019 (prázdné = z certifikátu)" /></label>
+              <label>ID evidenční jednotky (z DIS+)<input id="set-eet-id-jednotky" type="text" placeholder="např. 11" /></label>
+              <label>Označení pokladny (id_pokl)<input id="set-eet-id-pokl" type="text" maxlength="20" placeholder="POKLADNA-1" /></label>
+              <label>Automaticky obnovit (dnů před koncem)<input id="set-eet-renew-days" type="number" min="1" max="60" placeholder="21" /></label>
+              <label>Heslo k certifikátu .p12<input id="set-eet-cert-pass" type="password" placeholder="ponechte prázdné pro zachování" /></label>
+            </div>
+
+            <div id="eet-cert-info" class="eet-status-box">Certifikát zatím není nahraný.</div>
+
+            <div class="eet-upload-row">
+              <input id="eet-cert-file" type="file" accept=".p12,.pfx" />
+              <input id="eet-cert-upload-pass" type="password" placeholder="Heslo k nahrávanému .p12" />
+              <button id="btn-eet-upload-cert" type="button" class="pos-btn btn-secondary-sm">Nahrát certifikát .p12</button>
+            </div>
+
+            <div class="btn-row" style="margin-top: 12px; flex-wrap: wrap;">
+              <button id="btn-eet-verify" type="button" class="pos-btn btn-secondary-sm">Ověřit spojení EET</button>
+              <button id="btn-eet-process-queue" type="button" class="pos-btn btn-secondary-sm">Odeslat frontu nyní</button>
+              <button id="btn-eet-renew-cert" type="button" class="pos-btn btn-secondary-sm">Obnovit certifikát nyní</button>
+            </div>
+          </div>
+
           <div class="settings-save-bar">
             <button id="btn-save-settings" class="pos-btn btn-primary">Uložit všechna nastavení</button>
           </div>
@@ -542,6 +579,7 @@
         <button class="modal-close" data-close="modal-preview">✕</button>
       </div>
       <pre id="preview-paper" class="receipt-paper"></pre>
+      <div id="preview-eet-box" class="preview-eet-box hidden"></div>
       <div id="preview-actions" class="modal-actions"></div>
     </div>
   </div>
@@ -597,6 +635,7 @@
   <!-- SPOŘIČ OBRAZOVKY (velké zelené hodiny na černém pozadí + svátky) -->
   <div id="screensaver" class="screensaver hidden" role="button" aria-label="Probuzení pokladny">
     <div id="screensaver-inner" class="screensaver-inner">
+      <div id="screensaver-eet-alerts" class="screensaver-eet-alerts hidden"></div>
       <div id="screensaver-time" class="screensaver-time">00:00</div>
       <div id="screensaver-date" class="screensaver-date">pondělí 1. ledna 2026</div>
       <div id="screensaver-namedays" class="screensaver-namedays hidden">
@@ -607,6 +646,6 @@
     <div class="screensaver-hint">Potažením prstu probudíte pokladnu</div>
   </div>
 
-  <script src="/static/app.js?v=23"></script>
+  <script src="/static/app.js?v=24"></script>
 </body>
 </html>

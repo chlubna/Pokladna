@@ -33,6 +33,7 @@ const state = {
   // Mobilní režim ("auto" | "mobile" | "tablet")
   uiModePref: localStorage.getItem("pokladna_ui_mode") || "auto",
   mobileCartOpen: false,
+  eetStatus: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -246,6 +247,7 @@ function showScreensaver() {
   if (state.screensaverActive) return;
   updateClock();
   loadNamedays();
+  refreshEetStatus();
   state.screensaverActive = true;
   $("#screensaver").classList.remove("hidden");
 }
@@ -293,6 +295,10 @@ async function bootstrap() {
 
   const lockBtn = $("#btn-lock-app");
   if (lockBtn) lockBtn.classList.toggle("hidden", !data.settings.pin_protect_app);
+
+  if (data.eet_status) {
+    renderEetStatus(data.eet_status);
+  }
 
   renderCategories();
   renderCalc();
@@ -684,6 +690,7 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
       state.cart = [];
       state.cartRequestId = null;
       renderCart();
+      setTimeout(() => refreshEetStatus(), 900);
 
       if ($("#view-receipts").classList.contains("active")) {
         loadReceipts();
@@ -724,8 +731,47 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
 function openReceiptPreviewModal(receipt) {
   $("#preview-title").textContent = `Doklad ${receipt.receipt_no}`;
   $("#preview-paper").textContent = receipt.preview_text || "";
+  const eetBox = $("#preview-eet-box");
+  if (eetBox) {
+    const eet = receipt.eet;
+    if (!eet || eet.status === "DISABLED") {
+      eetBox.classList.add("hidden");
+      eetBox.classList.remove("is-err");
+      eetBox.innerHTML = "";
+    } else {
+      eetBox.classList.remove("hidden");
+      eetBox.classList.toggle("is-err", eet.status === "ERROR");
+      const envTag = eet.is_test || eet.env === "playground" ? " (Playground)" : "";
+      if (eet.status === "SENT") {
+        eetBox.innerHTML = `<strong>EET 2.0${envTag}:</strong> Odesláno • POK: <code>${escapeHtml(eet.pok || "-")}</code>`;
+      } else if (eet.status === "PENDING") {
+        const errPart = eet.last_error ? ` • Poslední pokus: ${escapeHtml(eet.last_error)}` : "";
+        eetBox.innerHTML = `<strong>EET 2.0${envTag}:</strong> Čeká ve frontě (pokusů: ${eet.attempt_count || 0})${errPart}`;
+      } else {
+        eetBox.innerHTML = `<strong>EET 2.0${envTag}:</strong> Chyba – ${escapeHtml(eet.last_error || "Neznámá chyba")}`;
+      }
+    }
+  }
   const actions = $("#preview-actions");
   actions.innerHTML = "";
+
+  if (receipt.eet && (receipt.eet.status === "PENDING" || receipt.eet.status === "ERROR")) {
+    const btnRetryEet = document.createElement("button");
+    btnRetryEet.className = "pos-btn btn-secondary";
+    btnRetryEet.textContent = "Odeslat do EET nyní";
+    btnRetryEet.onclick = async () => {
+      try {
+        const res = await api(`/api/receipts/${receipt.id}/eet/retry`, { method: "POST" });
+        if (res.eet_status) renderEetStatus(res.eet_status);
+        openReceiptPreviewModal(res.receipt);
+        if ($("#view-receipts").classList.contains("active")) loadReceipts();
+        showToast(res.receipt?.eet?.status === "SENT" ? "Doklad odeslán do EET" : "Doklad zařazen k odeslání");
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    };
+    actions.appendChild(btnRetryEet);
+  }
 
   const btnCopy = document.createElement("button");
   btnCopy.className = "btn-secondary";
@@ -836,6 +882,7 @@ async function confirmStorno() {
       actionLabel: "Náhled storna",
       onAction: () => openReceiptPreviewModal(storno),
     });
+    setTimeout(() => refreshEetStatus(), 900);
     if ($("#view-receipts").classList.contains("active")) {
       loadReceipts();
     }
@@ -892,7 +939,7 @@ async function loadReceipts() {
 
   const tbody = $("#receipts-tbody");
   if (!data.receipts.length) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">Žádné doklady za zvolené období</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">Žádné doklady za zvolené období</td></tr>`;
     return;
   }
   tbody.innerHTML = "";
@@ -904,6 +951,14 @@ async function loadReceipts() {
     } else if (r.is_stornoed) {
       statusBadge = `<span class="badge badge-muted">Stornováno</span>`;
     }
+    let eetBadge = `<span class="badge badge-muted">–</span>`;
+    if (r.eet_status === "SENT") {
+      eetBadge = `<span class="badge badge-ok" title="POK: ${escapeHtml(r.eet_pok || "")}">${r.eet_is_test ? "PG OK" : "EET OK"}</span>`;
+    } else if (r.eet_status === "PENDING") {
+      eetBadge = `<span class="badge badge-warn" title="${escapeHtml(r.eet_error || "Ve frontě")}">Fronta</span>`;
+    } else if (r.eet_status === "ERROR") {
+      eetBadge = `<span class="badge badge-err" title="${escapeHtml(r.eet_error || "Chyba")}">Chyba</span>`;
+    }
     tr.innerHTML = `
       <td><strong>${escapeHtml(r.receipt_no)}</strong></td>
       <td>${fmtTime(r.created_at_local)}</td>
@@ -912,6 +967,7 @@ async function loadReceipts() {
       <td>${escapeHtml(r.items_preview || "-")}</td>
       <td class="num">${fmtKcWhole(r.total_halere)}</td>
       <td>${statusBadge}</td>
+      <td>${eetBadge}</td>
     `;
     tr.onclick = async () => {
       const detail = await api(`/api/receipts/${r.id}`);
@@ -1031,6 +1087,11 @@ function renderZReportsTable() {
 function openSimplePreviewModal(title, text, onReprint = null, onEmail = null, reprintLabel = "Tisk kopie") {
   $("#preview-title").textContent = title;
   $("#preview-paper").textContent = text;
+  const eetBox = $("#preview-eet-box");
+  if (eetBox) {
+    eetBox.classList.add("hidden");
+    eetBox.innerHTML = "";
+  }
   const actions = $("#preview-actions");
   actions.innerHTML = "";
   if (onEmail) {
@@ -1100,6 +1161,16 @@ async function loadSettingsForm() {
     $("#set-smtp-user").value = s.smtp_user || "";
     $("#set-smtp-pass").value = "";
     $("#smtp-pass-hint").textContent = s.smtp_password_set ? "SMTP heslo je uložené" : "SMTP heslo zatím není nastaveno";
+
+    $("#set-eet-enabled").checked = !!s.eet_enabled;
+    $("#set-eet-auto-renew").checked = s.eet_auto_renew !== false;
+    $("#set-eet-env").value = s.eet_env || "playground";
+    $("#set-eet-eic").value = s.eet_eic || "";
+    $("#set-eet-id-jednotky").value = s.eet_id_jednotky || "11";
+    $("#set-eet-id-pokl").value = s.eet_id_pokl || "POKLADNA-1";
+    $("#set-eet-renew-days").value = s.eet_renew_days_before || 21;
+    $("#set-eet-cert-pass").value = "";
+    if (data.eet_status) renderEetStatus(data.eet_status);
 
     const catWrap = $("#settings-categories");
     catWrap.innerHTML = "";
@@ -1174,6 +1245,14 @@ async function saveSettings() {
     smtp_port: parseInt($("#set-smtp-port").value || "465", 10),
     smtp_user: $("#set-smtp-user").value.trim(),
     smtp_password: $("#set-smtp-pass").value,
+    eet_enabled: $("#set-eet-enabled").checked,
+    eet_auto_renew: $("#set-eet-auto-renew").checked,
+    eet_env: $("#set-eet-env").value,
+    eet_eic: $("#set-eet-eic").value.trim(),
+    eet_id_jednotky: $("#set-eet-id-jednotky").value.trim(),
+    eet_id_pokl: $("#set-eet-id-pokl").value.trim(),
+    eet_renew_days_before: parseInt($("#set-eet-renew-days").value || "21", 10),
+    eet_cert_password: $("#set-eet-cert-pass").value,
     categories,
   };
 
@@ -1540,6 +1619,85 @@ function wireEvents() {
     }
   };
 
+  // EET 2.0 akce v Nastavení
+  $("#btn-eet-upload-cert").onclick = async () => {
+    const fileInput = $("#eet-cert-file");
+    const passInput = $("#eet-cert-upload-pass");
+    const file = fileInput?.files?.[0];
+    if (!file) {
+      showToast("Vyberte prosím soubor .p12", { error: true });
+      return;
+    }
+    const pwd = passInput.value;
+    if (!pwd) {
+      showToast("Zadejte prosím heslo k souboru .p12", { error: true });
+      return;
+    }
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("password", pwd);
+    try {
+      const resp = await fetch("/api/eet/cert/upload", {
+        method: "POST",
+        headers: state.unlockedPin ? { "X-POS-PIN": state.unlockedPin } : {},
+        body: fd,
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || `Chyba ${resp.status}`);
+      fileInput.value = "";
+      passInput.value = "";
+      if (data.cert?.eic) $("#set-eet-eic").value = data.cert.eic;
+      if (data.eet_status) renderEetStatus(data.eet_status);
+      showToast(`Certifikát nahrán (EIČ ${data.cert?.eic || "?"}, platnost ${data.cert?.days_remaining} dnů)`);
+    } catch (err) {
+      showToast(err.message, { error: true });
+    }
+  };
+
+  $("#btn-eet-verify").onclick = async () => {
+    try {
+      const res = await api("/api/eet/verify", {
+        method: "POST",
+        headers: state.unlockedPin ? { "X-POS-PIN": state.unlockedPin } : {},
+      });
+      if (res.response?.ok) {
+        showToast(`EET ověření OK (${res.env}): ${res.response.error_message || "Spojení funkční"}`);
+      } else {
+        showToast(`EET ověření selhalo: ${res.response?.error_message || "Neznámá chyba"}`, { error: true });
+      }
+    } catch (err) {
+      showToast(err.message, { error: true });
+    }
+  };
+
+  $("#btn-eet-process-queue").onclick = async () => {
+    try {
+      const res = await api("/api/eet/queue/process", { method: "POST" });
+      if (res.eet_status) renderEetStatus(res.eet_status);
+      showToast(`Fronta zpracována: odesláno ${res.sent}, čeká ${res.retried}, chyb ${res.errors}`);
+    } catch (err) {
+      showToast(err.message, { error: true });
+    }
+  };
+
+  $("#btn-eet-renew-cert").onclick = async () => {
+    if (!confirm("Spustit nyní obnovu pokladního certifikátu přes CAEET API?")) return;
+    try {
+      const res = await api("/api/eet/cert/renew?force=true", {
+        method: "POST",
+        headers: state.unlockedPin ? { "X-POS-PIN": state.unlockedPin } : {},
+      });
+      if (res.eet_status) renderEetStatus(res.eet_status);
+      if (res.renewed) {
+        showToast(`Certifikát obnoven (platnost ${res.cert?.days_remaining} dnů)`);
+      } else {
+        showToast(`Obnova neproběhla: ${res.error || res.reason || "Neznámý důvod"}`, { error: true });
+      }
+    } catch (err) {
+      showToast(err.message, { error: true });
+    }
+  };
+
   // PIN pad & zavírání modálů
   $$(".pin-btn").forEach((b) => (b.onclick = () => handlePinKey(b.dataset.pkey)));
   $$("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.dataset.close)));
@@ -1717,6 +1875,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   wireEvents();
   updateClock();
   setInterval(updateClock, 15000);
+  setInterval(refreshEetStatus, 30000);
   try {
     await bootstrap();
     await ensureAppSessionUnlocked();
@@ -1724,3 +1883,87 @@ document.addEventListener("DOMContentLoaded", async () => {
     showToast(`Nepodařilo se načíst pokladnu: ${err.message}`, { error: true });
   }
 });
+
+/* ==================== EET 2.0 STAV A NOTIFIKACE NA SPOŘIČI ==================== */
+
+async function refreshEetStatus() {
+  try {
+    const status = await api("/api/eet/status");
+    renderEetStatus(status);
+  } catch (_) {}
+}
+
+function renderEetStatus(st) {
+  state.eetStatus = st;
+
+  // 1. Horní lišta: stavový odznak
+  const badge = $("#eet-badge");
+  if (badge) {
+    if (!st || !st.enabled) {
+      badge.classList.add("hidden");
+    } else {
+      badge.classList.remove("hidden");
+      const envLabel = st.env === "production" ? "EET" : "EET PG";
+      if (st.error_count > 0 || st.cert_error || st.cert?.is_expired) {
+        badge.textContent = `${envLabel}: Chyba (${st.error_count || "cert"})`;
+        badge.className = "status-pill pill-err";
+      } else if (st.pending_count > 0) {
+        badge.textContent = `${envLabel}: ${st.pending_count} ve frontě`;
+        badge.className = "status-pill pill-warn";
+      } else if (st.cert && st.cert.days_remaining <= 30) {
+        badge.textContent = `${envLabel}: Cert ${st.cert.days_remaining} d`;
+        badge.className = "status-pill pill-warn";
+      } else {
+        badge.textContent = `${envLabel}: OK`;
+        badge.className = "status-pill pill-ok";
+      }
+    }
+  }
+
+  // 2. Spořič obrazovky nad hodinami (červená + modrá věta drobným písmem)
+  const ssBox = $("#screensaver-eet-alerts");
+  if (ssBox) {
+    const alerts = st?.screensaver_alerts || [];
+    if (!alerts.length) {
+      ssBox.classList.add("hidden");
+      ssBox.innerHTML = "";
+    } else {
+      ssBox.classList.remove("hidden");
+      ssBox.innerHTML = alerts
+        .map(
+          (a) =>
+            `<div class="ss-alert-line"><span class="ss-alert-red">${escapeHtml(a.red)}</span>` +
+            (a.blue ? `<span class="ss-alert-blue">${escapeHtml(a.blue)}</span>` : "") +
+            `</div>`
+        )
+        .join("");
+    }
+  }
+
+  // 3. Info box certifikátu v Nastavení
+  const certBox = $("#eet-cert-info");
+  if (certBox && st) {
+    const parts = [];
+    if (st.cert) {
+      const validTo = fmtTime(st.cert.not_valid_after_utc);
+      parts.push(
+        `<strong>Certifikát:</strong> EIČ <code>${escapeHtml(st.cert.eic)}</code> • ` +
+          `platný do <strong>${escapeHtml(validTo)}</strong> (zbývá <strong>${st.cert.days_remaining} dnů</strong>)`
+      );
+    } else if (st.cert_error) {
+      parts.push(`<strong>Chyba certifikátu:</strong> ${escapeHtml(st.cert_error)}`);
+    } else {
+      parts.push("Certifikát zatím není nahraný.");
+    }
+    parts.push(
+      `<strong>Fronta:</strong> odesláno ${st.sent_count || 0}, čeká ${st.pending_count || 0}, chyb ${st.error_count || 0}`
+    );
+    if (st.last_renew_status === "error" && st.last_renew_error) {
+      parts.push(`<strong>Poslední obnova selhala:</strong> ${escapeHtml(st.last_renew_error)}`);
+    } else if (st.last_renew_status === "ok" && st.last_renew_at) {
+      parts.push(`<strong>Poslední automatická obnova:</strong> OK (${fmtTime(st.last_renew_at)})`);
+    }
+    certBox.innerHTML = parts.join("<br/>");
+    certBox.classList.toggle("is-error", !!(st.cert_error || st.cert?.is_expired || st.last_renew_status === "error"));
+  }
+}
