@@ -93,17 +93,20 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 
 ---
 
-## 5. Plán dalších kroků (Zítra – připomenout uživateli!)
+## 5. Stav dokončení a zbývající kroky před ostrým startem v obchodě
 
-1. **Připojení a zprovoznění periferií (Epson TM-T88V + zásuvka Virtuos C410):**
-   - Zapojit Epson TM-T88V přes USB a šuplík Virtuos C410 (RJ11/DK) do tiskárny.
-   - Zkontrolovat `lsusb` (VID:PID tiskárny) a `/dev/usb/lp0`.
-   - Vytvořit trvalé `udev` pravidlo (`/etc/udev/rules.d/99-epson-tm-t88v.rules`) pro zápis bez root práv (skupina `lp` / uživatel `pokladna`) a uložit ho i do `deploy/`.
-   - V *Nastavení* přepnout tiskárnu z `mock` na `epson_usb`, otestovat českou diakritiku (`CP852`), střih papíru a otevírání šuplíku (při platbě hotově s tiskem, bez tisku i ručním tlačítkem *Šuplík*).
-2. **Off-site zálohování (připomenout!):**
-   - **Kód + konfigurace Linuxu:** Nahrát `/opt/pokladna/app` (včetně `deploy/` systemd jednotek, `nosleep.conf`, `udev` pravidla a seznamu ručně instalovaných balíčků) do **soukromého GitHub repozitáře**.
-   - **Databáze SQLite mimo obchod:** Nainstalovat a propojit **`rclone` → Google Drive** (`chlubna@gmail.com`, složka `Pokladna-Backups/`) a přidat automatický upload přímo do denního `pokladna-backup.service`.
-3. **Čistý start před ostrým provozem v květinářství:**
-   - Jednorázově vymazat zkušební transakční data (`receipts`, `receipt_items`, `receipt_vat_summary`, `z_reports`, `print_log`, `eet_submissions`, `audit_log` + reset sekvencí), přičemž **veškerá nastavení** (údaje firmy, 4 kategorie, barvy, DPH, PIN, SMTP a e-maily) zůstanou zachovaná.
-   - Zvážit odebrání dočasného `/etc/sudoers.d/pokladna-setup` a zapnutí firewallu `ufw` (povolit SSH, Tailscale a port 80 z LAN).
-   - Po převozu do květinářství nastavit na tamním routeru DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
+**Hotovo:**
+- Periferie: Epson TM-T88V (`deploy/99-epson-tm-t88v.rules`, `epson_usb`, `CP852`) + zásuvka Virtuos C410.
+- EET 2.0: SOAP v4.1, offline fronta, ostrý certifikát + CAEET JWT obnova, `pokladna-eet-renew.timer`.
+- Off-site zálohy kódu: soukromý GitHub repozitář `git@github.com:chlubna/Pokladna.git` (včetně `AGENTS.md`, `.agents/skills/pokladna-ops/SKILL.md`, `deploy/nosleep.conf`, `deploy/apt-packages.txt`, systemd jednotek a `udev` pravidla).
+- Off-site zálohy DB: `rclone` (`gdrive:Pokladna-Backups/`, omezený scope `drive.file`, retence 90 dní) napojený do `scripts/backup_db.py` a `pokladna-backup.service`.
+- Automatizace: `scripts/deploy.ps1`, automatický cache-busting (`mtime`), firewall `ufw` (Tailscale + LAN SSH/HTTP 80 + Avahi mDNS 5353/udp).
+
+**Zbývá až těsně před ostrým provozem v květinářství:**
+1. Spustit čistý start databáze (vymazání zkušebních dokladů se zachováním všech nastavení, 4 kategorií, PINu, SMTP a EET certifikátu):
+   - `sudo systemctl stop pokladna.service`
+   - `/opt/pokladna/venv/bin/python /opt/pokladna/app/scripts/reset_for_production.py --yes-wipe-test-data`
+   - `sudo systemctl start pokladna.service`
+2. Volitelně odebrat dočasný `/etc/sudoers.d/pokladna-setup`, až nebudou potřeba další instalace.
+3. Po převozu do květinářství nastavit na tamním routeru DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
+4. Před 1. 1. 2027 zapnout v *Nastavení* ostré odesílání EET 2.0 (`eet_enabled=1`).
