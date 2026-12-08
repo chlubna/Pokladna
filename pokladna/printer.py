@@ -177,8 +177,17 @@ def format_report_text(
         lines.append(_center(report_no, width))
     if shop.get("shop_name"):
         lines.append(_center(shop["shop_name"], width))
-    if shop.get("shop_ico") or shop.get("shop_dic"):
-        lines.append(_center(f"IČO: {shop.get('shop_ico', '')}  DIČ: {shop.get('shop_dic', '')}".strip(), width))
+    if shop.get("shop_premise"):
+        lines.append(_center(shop["shop_premise"], width))
+    if shop.get("shop_address"):
+        lines.append(_center(shop["shop_address"], width))
+    id_parts = []
+    if shop.get("shop_ico"):
+        id_parts.append(f"IČO: {shop['shop_ico']}")
+    if shop.get("shop_dic"):
+        id_parts.append(f"DIČ: {shop['shop_dic']}")
+    if id_parts:
+        lines.append(_center("  ".join(id_parts), width))
     lines.append(sep)
     lines.append(_lr("Vystaveno:", datetime.now(LOCAL_TZ).strftime("%d.%m.%Y %H:%M:%S"), width))
     if period_label:

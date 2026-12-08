@@ -588,20 +588,12 @@ def create_app(
             width=pub_settings["printer_width"],
         )
 
-        d_from = z.get("date_from")
-        d_to = z.get("date_to")
-        attachment = None
-        if d_from and d_to:
-            csv_bytes = build_receipts_csv_bytes(database.export_receipts_rows(date_from=d_from, date_to=d_to))
-            attachment = (f"pokladna_trzby_{period_lbl or z['report_no']}.csv", csv_bytes, "csv")
-
         subject = f"{pub_settings.get('shop_name', 'Pokladna')} – {title} {z['report_no']}"
         try:
             recipients = send_email_smtp(
                 raw_settings,
                 subject=subject,
                 body_text=text,
-                attachment=attachment,
                 recipients_override=recipients_override,
             )
         except Exception as exc:
@@ -619,7 +611,7 @@ def create_app(
         body = (
             f"Testovací e-mail z pokladny ({pub_settings.get('shop_name', 'Pokladna')}).\n"
             f"Čas odeslání: {datetime.now(LOCAL_TZ).strftime('%d.%m.%Y %H:%M:%S')}\n\n"
-            "Měsíční uzávěrky včetně CSV přílohy pro účetní budou chodit na tuto adresu automaticky."
+            "Měsíční uzávěrky budou chodit na tuto adresu automaticky."
         )
         try:
             recipients = send_email_smtp(

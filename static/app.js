@@ -1090,8 +1090,7 @@ function openZEmailModal(z) {
   const isMonthly = z.report_kind === "MONTHLY";
   const kindLabel = isMonthly ? "Měsíční Z-uzávěrka" : "Denní Z-uzávěrka";
   const periodText = z.period_key ? ` (${z.period_key})` : "";
-  const csvNote = z.date_from && z.date_to ? " včetně CSV přílohy" : "";
-  $("#z-email-desc").textContent = `${kindLabel} ${z.report_no}${periodText} bude odeslána e-mailem${csvNote}.`;
+  $("#z-email-desc").textContent = `${kindLabel} ${z.report_no}${periodText} bude odeslána e-mailem.`;
   const input = $("#z-email-input");
   input.value = (state.settings?.report_email_2 || "").trim();
   const btn = $("#btn-z-email-confirm");

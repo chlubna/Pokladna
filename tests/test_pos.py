@@ -190,6 +190,7 @@ def test_z_report_email_custom_recipient(tmp_path: Path, monkeypatch):
     import pokladna.main as main_mod
 
     db = Database(db_path=tmp_path / "pokladna_mail.db", backup_dir=tmp_path / "backups")
+    db.update_settings_and_categories({"shop_address": "Náměstí Svobody 12, Brno"}, None)
     app = create_app(db=db, start_eet_worker=False)
     tc = TestClient(app)
 
@@ -205,6 +206,7 @@ def test_z_report_email_custom_recipient(tmp_path: Path, monkeypatch):
         captured.append(
             {
                 "subject": subject,
+                "body_text": body_text,
                 "has_attachment": attachment is not None,
                 "recipients_override": recipients_override,
             }
@@ -213,12 +215,14 @@ def test_z_report_email_custom_recipient(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(main_mod, "send_email_smtp", fake_send)
 
-    # 1. Vlastní příjemce (účetní z modálu)
+    # 1. Vlastní příjemce (účetní z modálu), bez CSV přílohy a s adresou v záhlaví
     r1 = tc.post(f"/api/reports/z/{z['id']}/email", json={"recipient": "ucetni@example.cz"})
     assert r1.status_code == 200
     assert r1.json() == {"ok": True, "recipients": ["ucetni@example.cz"]}
     assert captured[-1]["recipients_override"] == ["ucetni@example.cz"]
     assert z["report_no"] in captured[-1]["subject"]
+    assert captured[-1]["has_attachment"] is False
+    assert "Náměstí Svobody 12, Brno" in captured[-1]["body_text"]
 
     # 2. Neplatná adresa -> 400
     r2 = tc.post(f"/api/reports/z/{z['id']}/email", json={"recipient": "neplatna-adresa"})

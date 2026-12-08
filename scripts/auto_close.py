@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pokladna.db import Database
-from pokladna.mailer import build_receipts_csv_bytes, get_recipients, send_email_smtp
+from pokladna.mailer import get_recipients, send_email_smtp
 from pokladna.printer import format_report_text
 
 
@@ -38,16 +38,9 @@ def main() -> int:
                     period_label=period_lbl,
                     width=pub_settings["printer_width"],
                 )
-                d_from = z.get("date_from")
-                d_to = z.get("date_to")
-                attachment = None
-                if d_from and d_to:
-                    csv_bytes = build_receipts_csv_bytes(db.export_receipts_rows(date_from=d_from, date_to=d_to))
-                    attachment = (f"pokladna_trzby_{period_lbl}.csv", csv_bytes, "csv")
-
                 subject = f"{pub_settings.get('shop_name', 'Pokladna')} – Měsíční uzávěrka {period_lbl}"
                 try:
-                    sent_to = send_email_smtp(raw_settings, subject=subject, body_text=text, attachment=attachment)
+                    sent_to = send_email_smtp(raw_settings, subject=subject, body_text=text)
                     db.log_audit_event("MONTHLY_REPORT_EMAILED", {"report_no": rep_no, "recipients": sent_to}, ref_id=z["id"])
                     print(f"Měsíční uzávěrka {rep_no} odeslána na: {', '.join(sent_to)}")
                 except Exception as exc:
