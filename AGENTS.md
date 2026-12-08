@@ -34,6 +34,7 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
   - `pokladna.service` — Uvicorn na `0.0.0.0:80` pod neprivilegovaným uživatelem `pokladna` (díky `AmbientCapabilities=CAP_NET_BIND_SERVICE`, takže na tabletu/mobilu není nutné psát port).
   - `pokladna-backup.timer` — každodenní online záloha DB v `03:15` (`Persistent=true`, dožene zálohu po ranním zapnutí, pokud bylo PC přes noc vypnuté).
   - `pokladna-autoclose.timer` — každodenní půlnoční uzávěrka v `00:05` (`Persistent=true`).
+  - `pokladna-eet-renew.timer` — každodenní kontrola EET 2.0 fronty a automatické obnovy certifikátu v `04:00` (`Persistent=true`).
 
 ---
 
@@ -74,14 +75,20 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
    - **PIN** (výchozí `1234`, PBKDF2-SHA256): V Nastavení volitelné přepínače pro *Vstup do pokladny (nová relace přes `sessionStorage` + tlačítko Zamknout)*, *Storno*, *Nastavení* a *Z-uzávěrku*.
    - **Spořič obrazovky:** Černé pozadí, velké zelené hodiny (`#34b86a`), české datum a **Dnes / Zítra má svátek** (`/api/namedays` přes `svatkyapi.cz`, denní cache). Spouští se po nečinnosti (nastavitelné v *Nastavení*, výchozí 5 min) nebo klepnutím na hodiny v liště; odemyká se lehkým potažením prstu (`touch-action: none` + `touchmove` 16 px) nebo dvojklikem s ochranou proti propadlému kliku na číselník.
    - **Nouzový mobilní režim:** Automaticky se aktivuje na mobilu na výšku (`body.mobile-ui` se spodní lištou košíku a vysouvacím šuplíkem účtenky) i na šířku (`body.mobile-landscape` při výšce `< 520 px`), případně ručně dvojklikem na `🌸 KVĚTINÁŘSTVÍ` v záhlaví (`localStorage` konkrétního zařízení). Na Redmi Pad SE nemění ani pixel.
+8. **EET 2.0 (SOAP v4.1, offline fronta, automatická obnova certifikátu):**
+   - Implementováno v `pokladna/eet/` (`client.py`, `cert_manager.py`, `service.py`) podle oficiálních specifikací `EETXMLSchema.xsd` v4.1 a `caeetapi_jwt.yml` (zákon č. 180/2026 Sb., ostrý start 1. 1. 2027).
+   - **Asynchronní odesílání + offline fronta:** EET 2.0 nevyžaduje tisk kódů na účtenku, takže prodej i storno jsou okamžité bez čekání; background worker odesílá frontu `eet_submissions` na pozadí s exponenciálním backoffem (`10 s → 30 s → 2 min → 5 min → 15 min`, při opakování `prvni_zaslani="false"`).
+   - **Automatická obnova certifikátu (platnost 366 dnů):** Přes `CAEET API JWT` (`RS256`, header `x5t#S256`) 21 dnů před expirací (ověřeno živě proti ostré produkční CA `https://ca.caeet.gov.cz/api`).
+   - **Notifikace:** Na spořiči nad hodinami drobným písmem červeně + modře (certifikát ≤ 30 dnů před expirací / selhání obnovy; neodeslaná fronta > 6 h s odpočtem do 48 h). E-maily při selhání obnovy nebo frontě > 24 h chodí jen na `report_email_1` + napevno `chlubna@gmail.com` (nikdy na `report_email_2` účetní).
+   - **Aktuální stav:** Na `POKLADNA` je nahraný ostrý certifikát `/opt/pokladna/config/eet/1063638471048.p12` (EIČ `CZ7555063439`, ID jednotky `551803`, platnost do `2027-12-09`), prostředí `production`, odesílání zatím vypnuté (`eet_enabled=0`) do spuštění ostré brány `trzbyeet.gov.cz` k 1. 1. 2027. Cache-busting v `static/index.html` je `?v=24`.
 
 ---
 
 ## 4. Pravidla pro úpravy a nasazování (pro AI agenta)
 
-1. Změny zapisuj nejprve do lokálního workspace `C:\Users\chlub\.gemini\antigravity\scratch\pokladna` a poté nahraj přes `scp -o BatchMode=yes` do `pokladna@100.95.234.63:/opt/pokladna/app/`.
-2. Při jakékoli úpravě `static/styles.css` nebo `static/app.js` **vždy zvyš cache-busting parametr `?v=XX`** v `static/index.html` (aktuálně `?v=23`).
-3. Při změně Python kódu restartuj službu (`sudo systemctl restart pokladna.service`), ověř `systemctl is-active pokladna.service`, spusť testy (`/opt/pokladna/venv/bin/python -m pytest -v`) a commitni změny do Gitu v `/opt/pokladna/app`.
+1. Změny zapisuj nejprve do lokálního workspace `C:\Users\chlub\.gemini\antigravity\scratch\pokladna` a poté nasazuj jedním příkazem přes `.\scripts\deploy.ps1 -CommitMessage "..."` (přenese soubory přes `tar` + `ssh` do `/opt/pokladna/app`, restartuje `pokladna.service`, spustí `pytest` a udělá `git commit` + `push` na Debianu).
+2. Cache-busting pro `static/styles.css` a `static/app.js` je **automatický** (podle `mtime` v `pokladna/main.py` + `Cache-Control: no-cache` na `index.html`), takže není nutné ručně zvedat `?v=XX`.
+3. Provozní příkazy (logy `journalctl`, diagnostika Epsonu, EET fronty, zálohy/obnovy DB) jsou uložené v projektovém skillu `.agents/skills/pokladna-ops/SKILL.md`.
 4. Ve Windows PowerShellu 5.1 nepoužívej lokálně `&&` (použij `;`) a u složitějších příkazů s uvozovkami posílej skript přes standardní vstup (`'...' | ssh -o BatchMode=yes pokladna@100.95.234.63 "python3 -"`).
 
 ---

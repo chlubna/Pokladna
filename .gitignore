@@ -1,6 +1,12 @@
 __pycache__/
 *.py[cod]
+.pytest_cache/
 .env
 *.db
 *.db-wal
 *.db-shm
+*.p12
+*.pfx
+*.pem
+*.key
+*.bak

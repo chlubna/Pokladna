@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import threading
 import time
 import urllib.request
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -164,9 +165,21 @@ def create_app(
         if not pin_header or not database.verify_pin(pin_header):
             raise HTTPException(status_code=403, detail="Neplatný nebo chybějící PIN.")
 
+    def _asset_version(filename: str) -> str:
+        path = static_dir / filename
+        try:
+            return str(int(path.stat().st_mtime))
+        except OSError:
+            return "1"
+
     @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        return FileResponse(str(static_dir / "index.html"))
+    def index() -> HTMLResponse:
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+        css_v = _asset_version("styles.css")
+        js_v = _asset_version("app.js")
+        html = re.sub(r"/static/styles\.css(?:\?v=[^\"']*)?", f"/static/styles.css?v={css_v}", html)
+        html = re.sub(r"/static/app\.js(?:\?v=[^\"']*)?", f"/static/app.js?v={js_v}", html)
+        return HTMLResponse(content=html, headers={"Cache-Control": "no-cache"})
 
     @app.get("/manifest.json", include_in_schema=False)
     def manifest() -> FileResponse:
