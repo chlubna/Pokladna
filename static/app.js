@@ -1044,7 +1044,7 @@ function renderZReportsTable() {
   });
 
   if (!filtered.length) {
-    zBody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);">Žádná Z-uzávěrka v této kategorii</td></tr>`;
+    zBody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);">Žádná Z-uzávěrka v této kategorii</td></tr>`;
   } else {
     for (const z of filtered) {
       const tr = document.createElement("tr");
@@ -1056,8 +1056,6 @@ function renderZReportsTable() {
       tr.innerHTML = `
         <td><strong>${escapeHtml(z.report_no)}</strong></td>
         <td>${kindBadge} <span style="margin-left:4px;">${escapeHtml(periodText)}</span></td>
-        <td class="num">${fmtKcWhole(z.cash_halere)}</td>
-        <td class="num">${fmtKcWhole(z.card_halere)}</td>
         <td class="num">${fmtKcWhole(z.total_halere)}</td>
         <td class="z-act-col"><button type="button" class="pos-btn btn-z-email" title="Odeslat uzávěrku e-mailem">✉ Odeslat</button></td>
       `;
