@@ -24,6 +24,7 @@ from .config import APP_DIR, LOCAL_TZ
 from .db import Database
 from .eet.service import EetService
 from .mailer import build_receipts_csv_bytes, send_email_smtp
+from .stats_report import send_preview_stats_email
 from .printer import (
     PrinterService,
     fmt_kc,
@@ -98,6 +99,7 @@ class SettingsUpdateIn(BaseModel):
     receipt_prefix: str | None = None
     report_email_1: str | None = None
     report_email_2: str | None = None
+    stats_email_enabled: bool | None = None
     smtp_host: str | None = None
     smtp_port: int | None = Field(None, ge=1, le=65535)
     smtp_user: str | None = None
@@ -625,6 +627,14 @@ def create_app(
             raise HTTPException(status_code=400, detail=f"Chyba odeslání e-mailu: {exc}") from exc
         database.log_audit_event("EMAIL_TEST_SENT", {"recipients": recipients})
         return {"ok": True, "recipients": recipients}
+
+    @app.post("/api/email/stats-preview")
+    def email_stats_preview(x_pos_pin: str | None = Header(default=None)) -> dict[str, Any]:
+        require_pin("pin_protect_settings", x_pos_pin)
+        try:
+            return send_preview_stats_email(database)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Chyba odeslání statistiky: {exc}") from exc
 
     @app.get("/api/export/csv")
     def export_csv(

@@ -245,3 +245,87 @@ def test_z_report_email_custom_recipient(tmp_path: Path, monkeypatch):
     assert r3.status_code == 200
     assert r3.json() == {"ok": True, "recipients": ["default@example.cz"]}
     assert captured[-1]["recipients_override"] is None
+
+
+def test_owner_monthly_and_yearly_stats_emails(tmp_path: Path, monkeypatch):
+    import pokladna.stats_report as stats_mod
+
+    db = Database(db_path=tmp_path / "pokladna_stats.db", backup_dir=tmp_path / "backups")
+    db.update_settings_and_categories(
+        {
+            "shop_name": "Květinka",
+            "shop_owner": "Petra Chlubnová & Hana Lízrová",
+            "report_email_1": "majitelka@example.cz",
+            "report_email_2": "ucetni@example.cz",
+            "smtp_host": "smtp.example.cz",
+            "stats_email_enabled": True,
+        },
+        None,
+    )
+    app = create_app(db=db, start_eet_worker=False)
+    tc = TestClient(app)
+
+    r1 = tc.post(
+        "/api/receipts",
+        json={"items": [{"category_id": 1, "quantity": 2, "unit_price_kc": 150}], "payment_method": "cash"},
+    ).json()
+    tc.post(
+        "/api/receipts",
+        json={"items": [{"category_id": 2, "quantity": 1, "unit_price_kc": 250}], "payment_method": "card"},
+    )
+    sale_year = int(r1["business_date"][:4])
+    sale_month = int(r1["business_date"][5:7])
+    next_y, next_m = (sale_year + 1, 1) if sale_month == 12 else (sale_year, sale_month + 1)
+
+    sent = []
+
+    def fake_send(settings, subject, body_text, attachment=None, recipients_override=None, body_html=None):
+        sent.append(
+            {
+                "subject": subject,
+                "body_text": body_text,
+                "body_html": body_html,
+                "recipients": recipients_override,
+            }
+        )
+        return recipients_override or []
+
+    monkeypatch.setattr(stats_mod, "send_email_smtp", fake_send)
+
+    # 1. Plánované odeslání 1. dne následujícího měsíce -> měsíční statistika jen majitelce
+    res_m = stats_mod.send_scheduled_stats_emails(db, today_str=f"{next_y:04d}-{next_m:02d}-01")
+    assert res_m["monthly_sent"] == f"{sale_year:04d}-{sale_month:02d}"
+    assert len(sent) >= 1
+    assert sent[0]["recipients"] == ["majitelka@example.cz"]
+    assert "Měsíční statistika" in sent[0]["subject"]
+    assert sent[0]["body_html"] and "Rozložení podle 4 druhů zboží" in sent[0]["body_html"]
+
+    # 2. Roční statistika 1. 1. následujícího roku (pokud ještě neproběhla v bodě 1)
+    if next_m != 1:
+        res_y = stats_mod.send_scheduled_stats_emails(db, today_str=f"{sale_year + 1:04d}-01-01")
+        assert res_y["yearly_sent"] == f"{sale_year:04d}"
+    else:
+        assert res_m["yearly_sent"] == f"{sale_year:04d}"
+    yearly_mails = [m for m in sent if "Roční statistika" in m["subject"]]
+    assert len(yearly_mails) == 1
+    assert yearly_mails[0]["recipients"] == ["majitelka@example.cz"]
+    assert "TOP 5 nejsilnějších dnů roku" in yearly_mails[0]["body_html"]
+
+    # 3. Opakované volání nesmí poslat duplicity
+    before_cnt = len(sent)
+    res_dup = stats_mod.send_scheduled_stats_emails(db, today_str=f"{sale_year + 1:04d}-01-01")
+    assert res_dup["yearly_sent"] is None
+    assert len(sent) == before_cnt
+
+    # 4. Přepínač vypnuto -> nic neposílá
+    db.update_settings_and_categories({"stats_email_enabled": False}, None)
+    db.set_setting("stats_last_monthly_sent", "")
+    res_off = stats_mod.send_scheduled_stats_emails(db, today_str=f"{next_y:04d}-{next_m:02d}-01")
+    assert res_off["skipped_reason"] == "disabled"
+    assert len(sent) == before_cnt
+
+    # 5. Ruční náhled přes API (s PINem) -> pošle na E-mail 1
+    prev_resp = tc.post("/api/email/stats-preview", headers={"X-POS-PIN": "1234"})
+    assert prev_resp.status_code == 200
+    assert prev_resp.json()["recipients"] == ["majitelka@example.cz"]
+    assert "(náhled)" in sent[-1]["subject"]

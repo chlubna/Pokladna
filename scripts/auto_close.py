@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pokladna.db import Database
 from pokladna.mailer import get_recipients, send_email_smtp
 from pokladna.printer import format_report_text
+from pokladna.stats_report import send_scheduled_stats_emails
 
 
 def main() -> int:
@@ -46,6 +47,12 @@ def main() -> int:
                 except Exception as exc:
                     db.log_audit_event("MONTHLY_REPORT_EMAIL_ERROR", {"report_no": rep_no, "error": str(exc)}, ref_id=z["id"])
                     print(f"Chyba odeslání {rep_no}: {exc}", file=sys.stderr)
+
+    stats_res = send_scheduled_stats_emails(db)
+    if stats_res.get("monthly_sent") or stats_res.get("yearly_sent"):
+        print(
+            f"Statistiky majitelce odeslány: měsíční={stats_res['monthly_sent']}, roční={stats_res['yearly_sent']}"
+        )
     return 0
 
 

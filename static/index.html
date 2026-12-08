@@ -368,10 +368,13 @@
           </div>
 
           <div class="card span2">
-            <h3>E-mailové zasílání měsíčních uzávěrek</h3>
+            <h3>E-mailové zasílání uzávěrek a statistik</h3>
+            <div class="toggle-list" style="margin-bottom: 12px;">
+              <label class="toggle-item"><input type="checkbox" id="set-stats-email-enabled" /> Posílat měsíční (1. den v měsíci) a roční (1. 1.) statistiky na E-mail 1 (majitelka)</label>
+            </div>
             <div class="form-grid">
-              <label>E-mail 1 (např. majitel)<input id="set-email-1" type="email" placeholder="majitel@domena.cz" /></label>
-              <label>E-mail 2 (např. účetní)<input id="set-email-2" type="email" placeholder="ucetni@domena.cz" /></label>
+              <label>E-mail 1 (majitelka – statistiky)<input id="set-email-1" type="email" placeholder="majitel@domena.cz" /></label>
+              <label>E-mail 2 (účetní – uzávěrky)<input id="set-email-2" type="email" placeholder="ucetni@domena.cz" /></label>
               <label>SMTP server<input id="set-smtp-host" type="text" placeholder="smtp.gmail.com / smtp.seznam.cz" /></label>
               <label>SMTP port<input id="set-smtp-port" type="number" min="1" max="65535" placeholder="465" /></label>
               <label>SMTP uživatel (e-mail)<input id="set-smtp-user" type="text" placeholder="odesilatel@gmail.com" /></label>
@@ -379,6 +382,7 @@
             </div>
             <div class="btn-row" style="margin-top: 12px; align-items: center;">
               <button id="btn-test-email" class="pos-btn btn-secondary-sm">Odeslat testovací e-mail</button>
+              <button id="btn-test-stats-email" class="pos-btn btn-secondary-sm">Odeslat náhled statistiky (E-mail 1)</button>
               <span id="smtp-pass-hint" class="muted-note" style="margin: 0; font-size: 12px;"></span>
             </div>
           </div>

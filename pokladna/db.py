@@ -9,7 +9,7 @@ import os
 import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -416,6 +416,7 @@ class Database:
             "receipt_prefix": s.get("receipt_prefix", ""),
             "report_email_1": s.get("report_email_1", ""),
             "report_email_2": s.get("report_email_2", ""),
+            "stats_email_enabled": s.get("stats_email_enabled", "1") == "1",
             "smtp_host": s.get("smtp_host", ""),
             "smtp_port": int(s.get("smtp_port", "465") or 465),
             "smtp_user": s.get("smtp_user", ""),
@@ -492,6 +493,7 @@ class Database:
             "receipt_prefix",
             "report_email_1",
             "report_email_2",
+            "stats_email_enabled",
             "smtp_host",
             "smtp_port",
             "smtp_user",
@@ -1718,3 +1720,200 @@ class Database:
                 "sent_count": int(row["sent_count"] or 0),
                 "oldest_unsent_utc": row["oldest_unsent_utc"],
             }
+
+    def set_setting(self, key: str, value: str) -> None:
+        utc_now, _, _ = now_timestamps()
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES (?, ?, ?)",
+                (key, str(value), utc_now),
+            )
+
+    def compute_period_stats(self, date_from: str, date_to: str) -> dict[str, Any]:
+        """Detailní manažerská statistika za období [date_from, date_to] (YYYY-MM-DD)."""
+        summary = self.compute_period_summary(date_from=date_from, date_to=date_to)
+        with self.read() as conn:
+            extra = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN payment_method = 'cash' AND doc_type = 'SALE' THEN 1
+                             WHEN payment_method = 'cash' AND doc_type = 'STORNO' THEN -1
+                             ELSE 0 END) AS cash_count,
+                    SUM(CASE WHEN payment_method = 'card' AND doc_type = 'SALE' THEN 1
+                             WHEN payment_method = 'card' AND doc_type = 'STORNO' THEN -1
+                             ELSE 0 END) AS card_count,
+                    MAX(CASE WHEN doc_type = 'SALE' THEN total_halere ELSE NULL END) AS max_sale_halere
+                FROM receipts
+                WHERE business_date >= ? AND business_date <= ?
+                """,
+                (date_from, date_to),
+            ).fetchone()
+
+            day_rows = conn.execute(
+                """
+                SELECT
+                    business_date,
+                    COALESCE(SUM(total_halere), 0) AS total_halere,
+                    SUM(CASE WHEN doc_type = 'SALE' THEN 1 ELSE 0 END) AS sale_count,
+                    SUM(CASE WHEN doc_type = 'STORNO' THEN 1 ELSE 0 END) AS storno_count
+                FROM receipts
+                WHERE business_date >= ? AND business_date <= ?
+                GROUP BY business_date
+                ORDER BY business_date ASC
+                """,
+                (date_from, date_to),
+            ).fetchall()
+
+            hour_rows = conn.execute(
+                """
+                SELECT
+                    CAST(substr(created_at_local, 12, 2) AS INTEGER) AS hour,
+                    COALESCE(SUM(total_halere), 0) AS total_halere,
+                    SUM(CASE WHEN doc_type = 'SALE' THEN 1 ELSE 0 END) AS sale_count
+                FROM receipts
+                WHERE business_date >= ? AND business_date <= ?
+                GROUP BY hour
+                ORDER BY hour ASC
+                """,
+                (date_from, date_to),
+            ).fetchall()
+
+            cat_defs = {
+                int(r["id"]): dict(r)
+                for r in conn.execute(
+                    "SELECT id, name, vat_rate, color, sort_order FROM categories ORDER BY sort_order ASC"
+                ).fetchall()
+            }
+
+            cat_agg_rows = conn.execute(
+                """
+                SELECT
+                    ri.category_id,
+                    COALESCE(SUM(ri.quantity), 0) AS quantity,
+                    COALESCE(SUM(ri.total_halere), 0) AS total_halere
+                FROM receipt_items ri
+                JOIN receipts r ON r.id = ri.receipt_id
+                WHERE r.business_date >= ? AND r.business_date <= ?
+                GROUP BY ri.category_id
+                """,
+                (date_from, date_to),
+            ).fetchall()
+
+        cat_agg = {int(r["category_id"]): dict(r) for r in cat_agg_rows}
+        total_h = int(summary["total_halere"])
+        sale_count = int(summary["sale_count"])
+        storno_count = int(summary["storno_count"])
+        net_sales = max(sale_count - storno_count, 0)
+        avg_basket_h = round(total_h / net_sales) if net_sales > 0 else 0
+
+        categories: list[dict[str, Any]] = []
+        for cid, cdef in cat_defs.items():
+            agg = cat_agg.get(cid, {})
+            ctot = int(agg.get("total_halere", 0) or 0)
+            cqty = int(agg.get("quantity", 0) or 0)
+            share_pct = round((ctot / total_h) * 100.0, 1) if total_h > 0 else 0.0
+            avg_unit_h = round(ctot / cqty) if cqty > 0 else 0
+            categories.append(
+                {
+                    "id": cid,
+                    "name": cdef["name"],
+                    "color": cdef["color"],
+                    "vat_rate": int(cdef["vat_rate"]),
+                    "quantity": cqty,
+                    "total_halere": ctot,
+                    "share_pct": share_pct,
+                    "avg_unit_halere": avg_unit_h,
+                }
+            )
+
+        weekday_names = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
+        weekday_buckets = [
+            {"weekday": i, "label": weekday_names[i], "total_halere": 0, "sale_count": 0, "active_days": 0}
+            for i in range(7)
+        ]
+        month_buckets: dict[str, dict[str, Any]] = {}
+        by_day: list[dict[str, Any]] = []
+
+        for r in day_rows:
+            d_str = r["business_date"]
+            d_obj = date.fromisoformat(d_str)
+            dtot = int(r["total_halere"] or 0)
+            dsales = int(r["sale_count"] or 0)
+            wd = d_obj.weekday()
+            by_day.append(
+                {
+                    "date": d_str,
+                    "day_num": d_obj.day,
+                    "weekday": wd,
+                    "weekday_label": weekday_names[wd],
+                    "total_halere": dtot,
+                    "sale_count": dsales,
+                }
+            )
+            weekday_buckets[wd]["total_halere"] += dtot
+            weekday_buckets[wd]["sale_count"] += dsales
+            if dsales > 0 or dtot != 0:
+                weekday_buckets[wd]["active_days"] += 1
+
+            m_key = d_str[:7]
+            if m_key not in month_buckets:
+                month_buckets[m_key] = {
+                    "month_key": m_key,
+                    "month_num": d_obj.month,
+                    "total_halere": 0,
+                    "sale_count": 0,
+                }
+            month_buckets[m_key]["total_halere"] += dtot
+            month_buckets[m_key]["sale_count"] += dsales
+
+        for wb in weekday_buckets:
+            wb["avg_day_halere"] = round(wb["total_halere"] / wb["active_days"]) if wb["active_days"] > 0 else 0
+
+        active_days_list = [d for d in by_day if d["sale_count"] > 0 or d["total_halere"] != 0]
+        active_days = len(active_days_list)
+        avg_daily_h = round(total_h / active_days) if active_days > 0 else 0
+        sorted_days = sorted(active_days_list, key=lambda x: x["total_halere"], reverse=True)
+        best_day = sorted_days[0] if sorted_days else None
+        worst_day = sorted_days[-1] if sorted_days else None
+        top_days = sorted_days[:5]
+
+        by_hour = [
+            {
+                "hour": int(r["hour"]),
+                "total_halere": int(r["total_halere"] or 0),
+                "sale_count": int(r["sale_count"] or 0),
+            }
+            for r in hour_rows
+            if r["hour"] is not None
+        ]
+
+        return {
+            "date_from": date_from,
+            "date_to": date_to,
+            "doc_count": int(summary["doc_count"]),
+            "sale_count": sale_count,
+            "storno_count": storno_count,
+            "net_sale_count": net_sales,
+            "sale_total_halere": int(summary["sale_total_halere"]),
+            "storno_total_halere": int(summary["storno_total_halere"]),
+            "cash_halere": int(summary["cash_halere"]),
+            "card_halere": int(summary["card_halere"]),
+            "cash_count": max(int(extra["cash_count"] or 0), 0),
+            "card_count": max(int(extra["card_count"] or 0), 0),
+            "total_halere": total_h,
+            "net_total_halere": int(summary["net_total_halere"]),
+            "vat_total_halere": int(summary["vat_total_halere"]),
+            "avg_basket_halere": avg_basket_h,
+            "max_sale_halere": int(extra["max_sale_halere"] or 0),
+            "active_days": active_days,
+            "avg_daily_halere": avg_daily_h,
+            "best_day": best_day,
+            "worst_day": worst_day,
+            "top_days": top_days,
+            "categories": categories,
+            "by_day": by_day,
+            "by_month": sorted(month_buckets.values(), key=lambda x: x["month_key"]),
+            "by_weekday": weekday_buckets,
+            "by_hour": by_hour,
+            "vat_summary": summary["vat_summary"],
+        }

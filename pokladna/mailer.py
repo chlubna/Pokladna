@@ -88,6 +88,7 @@ def send_email_smtp(
     body_text: str,
     attachment: tuple[str, bytes, str] | None = None,
     recipients_override: list[str] | None = None,
+    body_html: str | None = None,
 ) -> list[str]:
     """Odešle e-mail na nakonfigurované adresy (nebo na recipients_override)."""
     recipients = recipients_override if recipients_override is not None else get_recipients(settings)
@@ -110,6 +111,8 @@ def send_email_smtp(
     msg["From"] = sender
     msg["To"] = ", ".join(recipients)
     msg.set_content(body_text, charset="utf-8")
+    if body_html:
+        msg.add_alternative(body_html, subtype="html", charset="utf-8")
 
     if attachment is not None:
         filename, content_bytes, mime_subtype = attachment

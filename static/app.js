@@ -1208,6 +1208,7 @@ async function loadSettingsForm() {
 
     $("#set-email-1").value = s.report_email_1 || "";
     $("#set-email-2").value = s.report_email_2 || "";
+    $("#set-stats-email-enabled").checked = s.stats_email_enabled !== false;
     $("#set-smtp-host").value = s.smtp_host || "";
     $("#set-smtp-port").value = s.smtp_port || 465;
     $("#set-smtp-user").value = s.smtp_user || "";
@@ -1295,6 +1296,7 @@ async function saveSettings() {
     pin_protect_zreport: $("#set-pin-zreport").checked,
     report_email_1: $("#set-email-1").value.trim(),
     report_email_2: $("#set-email-2").value.trim(),
+    stats_email_enabled: $("#set-stats-email-enabled").checked,
     smtp_host: $("#set-smtp-host").value.trim(),
     smtp_port: parseInt($("#set-smtp-port").value || "465", 10),
     smtp_user: $("#set-smtp-user").value.trim(),
@@ -1649,6 +1651,22 @@ function wireEvents() {
       showToast(`Testovací e-mail odeslán na: ${res.recipients.join(", ")}`);
     } catch (err) {
       showToast(err.message, { error: true });
+    }
+  };
+
+  $("#btn-test-stats-email").onclick = async () => {
+    const btn = $("#btn-test-stats-email");
+    btn.disabled = true;
+    try {
+      const res = await api("/api/email/stats-preview", {
+        method: "POST",
+        headers: state.unlockedPin ? { "X-POS-PIN": state.unlockedPin } : {},
+      });
+      showToast(`Náhled statistiky (${res.period}) odeslán na: ${res.recipients.join(", ")}`);
+    } catch (err) {
+      showToast(err.message, { error: true });
+    } finally {
+      btn.disabled = false;
     }
   };
 
