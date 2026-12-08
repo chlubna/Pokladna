@@ -184,3 +184,48 @@ def test_full_sale_storno_immutability_and_reports(client):
     auto2 = db.run_scheduled_closures(today_str="2099-01-01")
     assert auto2["daily"] == []
     assert auto2["monthly"] == []
+
+
+def test_z_report_email_custom_recipient(tmp_path: Path, monkeypatch):
+    import pokladna.main as main_mod
+
+    db = Database(db_path=tmp_path / "pokladna_mail.db", backup_dir=tmp_path / "backups")
+    app = create_app(db=db, start_eet_worker=False)
+    tc = TestClient(app)
+
+    tc.post(
+        "/api/receipts",
+        json={"items": [{"category_id": 1, "quantity": 1, "unit_price_kc": 120}], "payment_method": "cash"},
+    )
+    z = tc.post("/api/reports/z").json()
+
+    captured = []
+
+    def fake_send(settings, subject, body_text, attachment=None, recipients_override=None):
+        captured.append(
+            {
+                "subject": subject,
+                "has_attachment": attachment is not None,
+                "recipients_override": recipients_override,
+            }
+        )
+        return recipients_override if recipients_override is not None else ["default@example.cz"]
+
+    monkeypatch.setattr(main_mod, "send_email_smtp", fake_send)
+
+    # 1. Vlastní příjemce (účetní z modálu)
+    r1 = tc.post(f"/api/reports/z/{z['id']}/email", json={"recipient": "ucetni@example.cz"})
+    assert r1.status_code == 200
+    assert r1.json() == {"ok": True, "recipients": ["ucetni@example.cz"]}
+    assert captured[-1]["recipients_override"] == ["ucetni@example.cz"]
+    assert z["report_no"] in captured[-1]["subject"]
+
+    # 2. Neplatná adresa -> 400
+    r2 = tc.post(f"/api/reports/z/{z['id']}/email", json={"recipient": "neplatna-adresa"})
+    assert r2.status_code == 400
+
+    # 3. Bez těla -> zpětná kompatibilita (výchozí příjemci z nastavení)
+    r3 = tc.post(f"/api/reports/z/{z['id']}/email")
+    assert r3.status_code == 200
+    assert r3.json() == {"ok": True, "recipients": ["default@example.cz"]}
+    assert captured[-1]["recipients_override"] is None

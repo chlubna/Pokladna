@@ -24,6 +24,8 @@ const state = {
   reportMode: "open_shift",
   zKindFilter: "ALL",
   zReportsCache: [],
+  emailZReport: null,
+  isSendingZEmail: false,
   stornoReceiptId: null,
   editItemIdx: null,
   // Spořič obrazovky
@@ -1042,7 +1044,7 @@ function renderZReportsTable() {
   });
 
   if (!filtered.length) {
-    zBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);">Žádná Z-uzávěrka v této kategorii</td></tr>`;
+    zBody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);">Žádná Z-uzávěrka v této kategorii</td></tr>`;
   } else {
     for (const z of filtered) {
       const tr = document.createElement("tr");
@@ -1057,7 +1059,15 @@ function renderZReportsTable() {
         <td class="num">${fmtKcWhole(z.cash_halere)}</td>
         <td class="num">${fmtKcWhole(z.card_halere)}</td>
         <td class="num">${fmtKcWhole(z.total_halere)}</td>
+        <td class="z-act-col"><button type="button" class="pos-btn btn-z-email" title="Odeslat uzávěrku e-mailem">✉ Odeslat</button></td>
       `;
+      const emailBtn = tr.querySelector(".btn-z-email");
+      if (emailBtn) {
+        emailBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          openZEmailModal(z);
+        };
+      }
       tr.onclick = async () => {
         const detail = await api(`/api/reports/z/${z.id}`);
         const title = isMonthly ? `Měsíční Z-uzávěrka ${detail.report_no}` : `Denní Z-uzávěrka ${detail.report_no}`;
@@ -1069,18 +1079,61 @@ function renderZReportsTable() {
             $("#preview-paper").textContent = rep.preview_text;
             showToast("Kopie Z-uzávěrky vytištěna / připravena");
           },
-          async () => {
-            try {
-              const res = await api(`/api/reports/z/${z.id}/email`, { method: "POST" });
-              showToast(`Odesláno na: ${res.recipients.join(", ")}`);
-            } catch (err) {
-              showToast(err.message, { error: true });
-            }
-          }
+          () => openZEmailModal(z)
         );
       };
       zBody.appendChild(tr);
     }
+  }
+}
+
+function openZEmailModal(z) {
+  state.emailZReport = z;
+  const isMonthly = z.report_kind === "MONTHLY";
+  const kindLabel = isMonthly ? "Měsíční Z-uzávěrka" : "Denní Z-uzávěrka";
+  const periodText = z.period_key ? ` (${z.period_key})` : "";
+  const csvNote = z.date_from && z.date_to ? " včetně CSV přílohy" : "";
+  $("#z-email-desc").textContent = `${kindLabel} ${z.report_no}${periodText} bude odeslána e-mailem${csvNote}.`;
+  const input = $("#z-email-input");
+  input.value = (state.settings?.report_email_2 || "").trim();
+  const btn = $("#btn-z-email-confirm");
+  btn.disabled = false;
+  btn.textContent = "Odeslat e-mail";
+  $("#modal-z-email").classList.remove("hidden");
+  setTimeout(() => {
+    input.focus();
+    input.select();
+  }, 40);
+}
+
+async function confirmZEmail() {
+  if (state.isSendingZEmail || !state.emailZReport) return;
+  const input = $("#z-email-input");
+  const recipient = input.value.trim();
+  if (!recipient || !recipient.includes("@")) {
+    showToast("Zadejte platnou e-mailovou adresu.", { error: true });
+    input.focus();
+    return;
+  }
+
+  const z = state.emailZReport;
+  const btn = $("#btn-z-email-confirm");
+  state.isSendingZEmail = true;
+  btn.disabled = true;
+  btn.textContent = "Odesílám…";
+  try {
+    const res = await api(`/api/reports/z/${z.id}/email`, {
+      method: "POST",
+      body: JSON.stringify({ recipient }),
+    });
+    closeModal("modal-z-email");
+    showToast(`Odesláno na: ${res.recipients.join(", ")}`);
+  } catch (err) {
+    showToast(err.message, { error: true });
+    btn.disabled = false;
+    btn.textContent = "Odeslat e-mail";
+  } finally {
+    state.isSendingZEmail = false;
   }
 }
 
@@ -1453,6 +1506,15 @@ function wireEvents() {
 
   // Storno potvrzení
   $("#btn-storno-confirm").onclick = confirmStorno;
+
+  // Odeslání Z-uzávěrky e-mailem
+  $("#btn-z-email-confirm").onclick = confirmZEmail;
+  $("#z-email-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      confirmZEmail();
+    }
+  });
 
   // Doklady filtry & CSV
   $$("#view-receipts .btn-chip").forEach((b) => (b.onclick = () => setReceiptsRange(b.dataset.range)));

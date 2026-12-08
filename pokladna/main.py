@@ -57,6 +57,10 @@ class StornoIn(BaseModel):
     reason: str = Field("", max_length=200)
 
 
+class ZReportEmailIn(BaseModel):
+    recipient: str | None = Field(default=None, max_length=320)
+
+
 class PinVerifyIn(BaseModel):
     pin: str = Field(..., min_length=4, max_length=4)
 
@@ -557,11 +561,18 @@ def create_app(
         }
 
     @app.post("/api/reports/z/{z_id}/email")
-    def email_z_report(z_id: int) -> dict[str, Any]:
+    def email_z_report(z_id: int, body: ZReportEmailIn | None = None) -> dict[str, Any]:
         try:
             z = database.get_z_report(z_id)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        recipients_override: list[str] | None = None
+        if body is not None and body.recipient is not None and body.recipient.strip():
+            parsed = [part.strip() for part in re.split(r"[,;]", body.recipient) if part.strip()]
+            if not parsed or any("@" not in addr or " " in addr for addr in parsed):
+                raise HTTPException(status_code=400, detail="Zadejte platnou e-mailovou adresu.")
+            recipients_override = parsed
 
         raw_settings = database.get_all_settings()
         pub_settings = database.get_public_settings()
@@ -586,7 +597,13 @@ def create_app(
 
         subject = f"{pub_settings.get('shop_name', 'Pokladna')} – {title} {z['report_no']}"
         try:
-            recipients = send_email_smtp(raw_settings, subject=subject, body_text=text, attachment=attachment)
+            recipients = send_email_smtp(
+                raw_settings,
+                subject=subject,
+                body_text=text,
+                attachment=attachment,
+                recipients_override=recipients_override,
+            )
         except Exception as exc:
             database.log_audit_event("Z_REPORT_EMAIL_ERROR", {"report_no": z["report_no"], "error": str(exc)}, ref_id=z["id"])
             raise HTTPException(status_code=400, detail=f"Chyba odeslání e-mailu: {exc}") from exc

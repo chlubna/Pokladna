@@ -902,6 +902,28 @@ html, body {
   color: #fff;
 }
 
+.z-act-col {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.btn-z-email {
+  background: var(--surface-soft);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 11px;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-z-email:hover {
+  background: #e2e8f0;
+}
+
 /* Nastavení */
 .locked-card {
   margin: auto;

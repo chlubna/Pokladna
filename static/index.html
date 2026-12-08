@@ -275,6 +275,7 @@
                     <th class="num">Hotově</th>
                     <th class="num">Karta</th>
                     <th class="num">Celkem</th>
+                    <th class="z-act-col"></th>
                   </tr>
                 </thead>
                 <tbody id="z-reports-tbody"></tbody>
@@ -581,6 +582,25 @@
       <pre id="preview-paper" class="receipt-paper"></pre>
       <div id="preview-eet-box" class="preview-eet-box hidden"></div>
       <div id="preview-actions" class="modal-actions"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: Odeslání Z-uzávěrky e-mailem -->
+  <div id="modal-z-email" class="modal hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3>Odeslat uzávěrku e-mailem</h3>
+        <button class="modal-close" data-close="modal-z-email">✕</button>
+      </div>
+      <p id="z-email-desc" class="muted-note"></p>
+      <label class="field-stack">
+        <span>E-mail příjemce (účetní)</span>
+        <input id="z-email-input" type="email" inputmode="email" autocomplete="email" placeholder="ucetni@domena.cz" />
+      </label>
+      <div class="modal-actions">
+        <button class="pos-btn btn-secondary" data-close="modal-z-email">Zrušit</button>
+        <button id="btn-z-email-confirm" class="pos-btn btn-primary">Odeslat e-mail</button>
+      </div>
     </div>
   </div>
 
