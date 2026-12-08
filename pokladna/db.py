@@ -397,8 +397,10 @@ class Database:
         s = self.get_all_settings()
         return {
             "shop_name": s.get("shop_name", ""),
+            "shop_owner": s.get("shop_owner", ""),
             "shop_premise": s.get("shop_premise", ""),
             "shop_address": s.get("shop_address", ""),
+            "shop_phone": s.get("shop_phone", ""),
             "shop_ico": s.get("shop_ico", ""),
             "shop_dic": s.get("shop_dic", ""),
             "receipt_footer": s.get("receipt_footer", ""),
@@ -471,8 +473,10 @@ class Database:
     def update_settings_and_categories(self, settings_patch: dict[str, Any], categories: list[dict[str, Any]] | None) -> None:
         allowed_keys = {
             "shop_name",
+            "shop_owner",
             "shop_premise",
             "shop_address",
+            "shop_phone",
             "shop_ico",
             "shop_dic",
             "receipt_footer",
@@ -650,8 +654,10 @@ class Database:
             }
             shop_snapshot = {
                 "shop_name": settings_map.get("shop_name", ""),
+                "shop_owner": settings_map.get("shop_owner", ""),
                 "shop_premise": settings_map.get("shop_premise", ""),
                 "shop_address": settings_map.get("shop_address", ""),
+                "shop_phone": settings_map.get("shop_phone", ""),
                 "shop_ico": settings_map.get("shop_ico", ""),
                 "shop_dic": settings_map.get("shop_dic", ""),
                 "receipt_footer": settings_map.get("receipt_footer", ""),

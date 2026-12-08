@@ -84,10 +84,17 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
 
     if shop.get("shop_name"):
         lines.append(_center(shop["shop_name"], width))
+    if shop.get("shop_owner"):
+        lines.append(_center(shop["shop_owner"], width))
     if shop.get("shop_premise"):
         lines.append(_center(shop["shop_premise"], width))
     if shop.get("shop_address"):
         lines.append(_center(shop["shop_address"], width))
+    if shop.get("shop_phone"):
+        phone_val = str(shop["shop_phone"]).strip()
+        if phone_val:
+            phone_line = phone_val if phone_val.lower().startswith("telefon") else f"telefon: {phone_val}"
+            lines.append(_center(phone_line, width))
 
     id_parts = []
     if shop.get("shop_ico"):
@@ -177,10 +184,17 @@ def format_report_text(
         lines.append(_center(report_no, width))
     if shop.get("shop_name"):
         lines.append(_center(shop["shop_name"], width))
+    if shop.get("shop_owner"):
+        lines.append(_center(shop["shop_owner"], width))
     if shop.get("shop_premise"):
         lines.append(_center(shop["shop_premise"], width))
     if shop.get("shop_address"):
         lines.append(_center(shop["shop_address"], width))
+    if shop.get("shop_phone"):
+        phone_val = str(shop["shop_phone"]).strip()
+        if phone_val:
+            phone_line = phone_val if phone_val.lower().startswith("telefon") else f"telefon: {phone_val}"
+            lines.append(_center(phone_line, width))
     id_parts = []
     if shop.get("shop_ico"):
         id_parts.append(f"IČO: {shop['shop_ico']}")

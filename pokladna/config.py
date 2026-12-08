@@ -31,8 +31,10 @@ DEFAULT_CATEGORIES = [
 
 DEFAULT_SETTINGS = {
     "shop_name": "Květinářství",
+    "shop_owner": "Petra Chlubnová & Hana Lízrová",
     "shop_premise": "Provozovna 1",
     "shop_address": "Ulice 123, 100 00 Město",
+    "shop_phone": "735 522 230",
     "shop_ico": "00000000",
     "shop_dic": "CZ00000000",
     "receipt_footer": "Děkujeme za Váš nákup!",

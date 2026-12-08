@@ -1189,8 +1189,10 @@ async function loadSettingsForm() {
 
     const s = data.settings;
     $("#set-shop-name").value = s.shop_name || "";
+    $("#set-shop-owner").value = s.shop_owner || "";
     $("#set-shop-premise").value = s.shop_premise || "";
     $("#set-shop-address").value = s.shop_address || "";
+    $("#set-shop-phone").value = s.shop_phone || "";
     $("#set-shop-ico").value = s.shop_ico || "";
     $("#set-shop-dic").value = s.shop_dic || "";
     $("#set-receipt-footer").value = s.receipt_footer || "";
@@ -1275,8 +1277,10 @@ async function saveSettings() {
 
   const payload = {
     shop_name: $("#set-shop-name").value.trim(),
+    shop_owner: $("#set-shop-owner").value.trim(),
     shop_premise: $("#set-shop-premise").value.trim(),
     shop_address: $("#set-shop-address").value.trim(),
+    shop_phone: $("#set-shop-phone").value.trim(),
     shop_ico: $("#set-shop-ico").value.trim(),
     shop_dic: $("#set-shop-dic").value.trim(),
     receipt_footer: $("#set-receipt-footer").value.trim(),

@@ -79,8 +79,10 @@ class CategoryUpdateIn(BaseModel):
 
 class SettingsUpdateIn(BaseModel):
     shop_name: str | None = None
+    shop_owner: str | None = None
     shop_premise: str | None = None
     shop_address: str | None = None
+    shop_phone: str | None = None
     shop_ico: str | None = None
     shop_dic: str | None = None
     receipt_footer: str | None = None
