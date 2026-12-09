@@ -7,6 +7,8 @@
 - [x] **Automatizace vývoje** — `scripts/deploy.ps1`, automatický cache-busting (`mtime`) v `pokladna/main.py`, provozní skill `.agents/skills/pokladna-ops/SKILL.md`.
 - [x] **Firewall (`ufw`)** — aktivní na Debianu (Tailscale, SSH LAN, HTTP 80 LAN, Avahi mDNS `pokladna.local`).
 - [x] **Skript pro čistý start** — připravený `scripts/reset_for_production.py` (se zálohou před smazáním).
+- [x] **Dárkové poukazy / vouchery (MPV)** — tlačítko *Poukaz* na číselníku (prodej mimo DPH), tlačítko *Uplatnit poukaz* v modálech Hotově/Kartou, úprava tisku, X/Z-uzávěrek, CSV i EET 2.0.
+- [x] **Fronta odchozích rozhraní & upozornění > 6 h** — SQLite fronta `email_outbox` + opakování Google Drive `rclone` záloh, hlášky na spořiči a červený odznak *Fronta* v liště při zpoždění nad 6 hodin.
 
 ## Zbývá až před ostrým startem v obchodě
 - [ ] Spustit `scripts/reset_for_production.py --yes-wipe-test-data` (při zastavené `pokladna.service`).
@@ -21,8 +23,3 @@
   - Automatické stahování nových objednávek do nové záložky **Objednávky** v POS (`POKLADNA`) ve stavu *Čeká na potvrzení*.
   - Semionline potvrzení / zamítnutí přímo z POS: automatický e-mail zákazníkovi (příp. s QR platbou u rozvozu) + tlačítko 1-klik **WhatsApp** (`wa.me`) s předvyplněnou zprávou.
   - Tisk „lístku do dílny“ na Epsonce a 1-klik **Namarkovat do pokladny** při vyzvednutí/úhradě.
-- [ ] **Dárkové poukazy / vouchery (víceúčelový poukaz MPV v POS):**
-  - Nejdříve potvrdit s účetní podobu řádků v Z-uzávěrce (příp. evidenci pro EET 2.0 od 1. 1. 2027: *určeno k následnému čerpání* / *čerpání*).
-  - Prodej poukazu na 2 kliknutí (částka + Hotově/Kartou, účtováno *mimo DPH*, potvrzení o koupi).
-  - Uplatnění poukazu při platbě košíku (normální namarkování zboží se správnou sazbou 12 % / 21 % DPH, odečet hodnoty poukazu + případný doplatek Hotově/Kartou).
-  - Samostatné řádky v Z-uzávěrce: *Prodej poukazů (mimo DPH)* a *Uplatněné poukazy*.
