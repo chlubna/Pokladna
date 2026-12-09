@@ -329,3 +329,140 @@ def test_owner_monthly_and_yearly_stats_emails(tmp_path: Path, monkeypatch):
     assert prev_resp.status_code == 200
     assert prev_resp.json()["recipients"] == ["majitelka@example.cz"]
     assert "(náhled)" in sent[-1]["subject"]
+
+
+def test_voucher_sale_redemption_storno_zreport_and_eet(tmp_path: Path):
+    db = Database(db_path=tmp_path / "pokladna_voucher.db", backup_dir=tmp_path / "backups")
+    db.update_settings_and_categories({"eet_enabled": True}, None)
+    app = create_app(db=db, start_eet_worker=False)
+    tc = TestClient(app)
+
+    # 1. Prodej dárkového poukazu za 500 Kč (mimo DPH / 0 %, platba hotově)
+    r_sell = tc.post(
+        "/api/receipts",
+        json={
+            "items": [{"category_id": 5, "quantity": 1, "unit_price_kc": 500}],
+            "payment_method": "cash",
+            "cash_tendered_kc": 500,
+        },
+    )
+    assert r_sell.status_code == 200, r_sell.text
+    sell_data = r_sell.json()
+    assert sell_data["total_halere"] == 50000
+    assert sell_data["vat_total_halere"] == 0
+    assert sell_data["cash_paid_halere"] == 50000
+    assert sell_data["voucher_redeemed_halere"] == 0
+    assert sell_data["print_result"]["drawer_opened"] is True
+    assert sell_data["eet"]["status"] == "PENDING"
+    assert "Dárkový poukaz (mimo DPH)" in sell_data["preview_text"]
+
+    # 2. Zákaz uplatnění poukazu na nákup poukazu
+    r_bad1 = tc.post(
+        "/api/receipts",
+        json={
+            "items": [{"category_id": 5, "quantity": 1, "unit_price_kc": 500}],
+            "payment_method": "cash",
+            "voucher_redeemed_kc": 200,
+        },
+    )
+    assert r_bad1.status_code == 400
+
+    # 3. Zákaz uplatnění vyšší částky než hodnota zboží
+    r_bad2 = tc.post(
+        "/api/receipts",
+        json={
+            "items": [{"category_id": 1, "quantity": 1, "unit_price_kc": 400}],
+            "payment_method": "cash",
+            "voucher_redeemed_kc": 500,
+        },
+    )
+    assert r_bad2.status_code == 400
+
+    # 4. Nákup zboží za 800 Kč (500 Kč ve 21 % + 300 Kč ve 12 %), uplatnění poukazu 500 Kč + doplatek 300 Kč hotově (přijato 500, vrátit 200)
+    r_mix = tc.post(
+        "/api/receipts",
+        json={
+            "items": [
+                {"category_id": 1, "quantity": 1, "unit_price_kc": 500},
+                {"category_id": 2, "quantity": 1, "unit_price_kc": 300},
+            ],
+            "payment_method": "cash",
+            "voucher_redeemed_kc": 500,
+            "cash_tendered_kc": 500,
+        },
+    )
+    assert r_mix.status_code == 200, r_mix.text
+    mix_data = r_mix.json()
+    assert mix_data["total_halere"] == 80000
+    assert mix_data["voucher_redeemed_halere"] == 50000
+    assert mix_data["cash_paid_halere"] == 30000
+    assert mix_data["card_paid_halere"] == 0
+    assert mix_data["cash_change_halere"] == 20000
+    assert mix_data["vat_total_halere"] > 0  # DPH z celých 800 Kč
+    assert mix_data["print_result"]["drawer_opened"] is True
+    assert mix_data["eet"]["status"] == "PENDING"
+    assert "Poukaz + Hotovost" in mix_data["preview_text"]
+    assert "Uplatněn poukaz:" in mix_data["preview_text"]
+    assert "Doplatek hotově:" in mix_data["preview_text"]
+
+    # 5. Celá úhrada poukazem (400 Kč zboží, 400 Kč poukaz -> doplatek 0 Kč, neotevře šuplík, neposílá do EET)
+    r_full = tc.post(
+        "/api/receipts",
+        json={
+            "items": [{"category_id": 2, "quantity": 1, "unit_price_kc": 400}],
+            "payment_method": "cash",
+            "voucher_redeemed_kc": 400,
+        },
+    )
+    assert r_full.status_code == 200, r_full.text
+    full_data = r_full.json()
+    assert full_data["total_halere"] == 40000
+    assert full_data["voucher_redeemed_halere"] == 40000
+    assert full_data["cash_paid_halere"] == 0
+    assert full_data["card_paid_halere"] == 0
+    assert full_data["print_result"]["drawer_opened"] is False
+    assert full_data["eet"]["status"] == "DISABLED"
+    assert "Dárkový poukaz" in full_data["preview_text"]
+
+    # 6. Kontrola EET fronty: jsou v ní jen 2 doklady (prodej poukazu 500 Kč a doplatek 300 Kč)
+    due_eet = db.get_due_eet_submissions(limit=10)
+    assert len(due_eet) == 2
+    assert due_eet[0]["cash_paid_halere"] == 50000
+    assert due_eet[1]["cash_paid_halere"] == 30000
+
+    # 7. Z-uzávěrka musí sedět na haléř:
+    # Prodej: 500 (poukaz) + 800 (zboží) + 400 (zboží) = 1700 Kč
+    # Platby: 500 + 300 = 800 hotově, 0 kartou, 500 + 400 = 900 uplatněné poukazy -> 800 + 0 + 900 = 1700 Kč
+    z_resp = tc.post("/api/reports/z")
+    assert z_resp.status_code == 200
+    z = z_resp.json()
+    assert z["total_halere"] == 170000
+    assert z["cash_halere"] == 80000
+    assert z["card_halere"] == 0
+    assert z["voucher_redeemed_halere"] == 90000
+    assert z["voucher_sold_halere"] == 50000
+    assert z["goods_total_halere"] == 120000
+    assert z["cash_halere"] + z["card_halere"] + z["voucher_redeemed_halere"] == z["total_halere"]
+    assert "Uplatněné poukazy:" in z["preview_text"]
+    assert "Prodej poukazů (mimo DPH):" in z["preview_text"]
+
+    # 8. Storno kombinované platby (mix_data) -> symetricky vrátí -800 total, -500 poukaz, -300 hotově
+    st_resp = tc.post(
+        f"/api/receipts/{mix_data['id']}/storno",
+        headers={"X-POS-PIN": "1234"},
+        json={"reason": "Test storno s poukazem"},
+    )
+    assert st_resp.status_code == 200
+    st = st_resp.json()
+    assert st["total_halere"] == -80000
+    assert st["voucher_redeemed_halere"] == -50000
+    assert st["cash_paid_halere"] == -30000
+    assert st["print_result"]["drawer_opened"] is True
+
+    # 9. CSV export obsahuje sloupce poukazů
+    csv_resp = tc.get("/api/export/csv")
+    assert csv_resp.status_code == 200
+    csv_text = csv_resp.content.decode("utf-8-sig")
+    assert "Uplatněný poukaz (Kč)" in csv_text
+    assert "Prodej poukazů (Kč)" in csv_text
+    assert "Poukaz + Hotovost" in csv_text

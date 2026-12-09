@@ -19,6 +19,8 @@ LOCAL_TZ = ZoneInfo("Europe/Prague")
 EET_ALERT_EMAIL_FIXED = "chlubna@gmail.com"
 
 ALLOWED_VAT_RATES = (21, 12, 0)
+VOUCHER_CATEGORY_ID = 5
+VOUCHER_CATEGORY_NAME = "Dárkový poukaz"
 DEFAULT_PIN = "1234"
 BACKUP_RETENTION_DAYS = int(os.environ.get("POKLADNA_BACKUP_RETENTION_DAYS", "90"))
 

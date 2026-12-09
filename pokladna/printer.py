@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .config import LOCAL_TZ
+from .config import LOCAL_TZ, VOUCHER_CATEGORY_ID
 
 # ESC/POS konstanty pro Epson TM-T88V + pokladní zásuvku Virtuos C410 (RJ11/DK)
 ESC = b"\x1b"
@@ -107,7 +107,18 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
     lines.append(sep)
     lines.append(_lr("Doklad č.:", str(receipt["receipt_no"]), width))
     lines.append(_lr("Datum:", fmt_dt_local(receipt.get("created_at_local")), width))
-    pay_label = "Hotovost" if receipt.get("payment_method") == "cash" else "Platební karta"
+    v_red = int(receipt.get("voucher_redeemed_halere") or 0)
+    c_paid = int(receipt.get("cash_paid_halere") or 0)
+    k_paid = int(receipt.get("card_paid_halere") or 0)
+    if v_red != 0:
+        if c_paid == 0 and k_paid == 0:
+            pay_label = "Dárkový poukaz"
+        elif c_paid != 0:
+            pay_label = "Poukaz + Hotovost"
+        else:
+            pay_label = "Poukaz + Karta"
+    else:
+        pay_label = "Hotovost" if receipt.get("payment_method") == "cash" else "Platební karta"
     lines.append(_lr("Platba:", pay_label, width))
     if receipt.get("storno_of_no"):
         lines.append(_lr("Storno k dokladu:", str(receipt["storno_of_no"]), width))
@@ -117,9 +128,14 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
         lines.append(f"Důvod: {receipt['storno_reason'][:width - 7]}")
     lines.append(sep)
 
+    has_voucher_item = False
     for it in receipt.get("items", []):
+        is_voucher_it = int(it.get("category_id") or 0) == VOUCHER_CATEGORY_ID
+        if is_voucher_it:
+            has_voucher_item = True
         label = (it.get("custom_name") or "").strip() or it["category_name"]
-        name = f"{label} ({it['vat_rate']}%)"
+        vat_tag = "(mimo DPH)" if is_voucher_it else f"({it['vat_rate']}%)"
+        name = f"{label} {vat_tag}"
         total_str = fmt_kc_whole(it["total_halere"])
         lines.append(_lr(name, total_str, width))
         if abs(int(it["quantity"])) != 1 or int(it["discount_halere"]) != 0:
@@ -142,7 +158,26 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
     lines.append(_lr("CELKEM K ÚHRADĚ:", fmt_kc_whole(receipt["total_halere"]), width))
     lines.append(dsep)
 
-    if receipt.get("payment_method") == "cash" and receipt.get("cash_tendered_halere") is not None:
+    if v_red != 0:
+        if receipt.get("doc_type") == "STORNO":
+            lines.append(_lr("Z toho poukaz:", fmt_kc_whole(v_red), width))
+            if c_paid != 0:
+                lines.append(_lr("Z toho hotově:", fmt_kc_whole(c_paid), width))
+            elif k_paid != 0:
+                lines.append(_lr("Z toho kartou:", fmt_kc_whole(k_paid), width))
+        else:
+            lines.append(_lr("Uplatněn poukaz:", fmt_kc_whole(-v_red), width))
+            if c_paid > 0:
+                lines.append(_lr("Doplatek hotově:", fmt_kc_whole(c_paid), width))
+                if receipt.get("cash_tendered_halere") is not None:
+                    lines.append(_lr("Přijato hotově:", fmt_kc_whole(receipt["cash_tendered_halere"]), width))
+                    lines.append(_lr("Vráceno:", fmt_kc_whole(receipt.get("cash_change_halere") or 0), width))
+            elif k_paid > 0:
+                lines.append(_lr("Doplatek kartou:", fmt_kc_whole(k_paid), width))
+            else:
+                lines.append(_lr("Doplatek:", fmt_kc_whole(0), width))
+        lines.append(sep)
+    elif receipt.get("payment_method") == "cash" and receipt.get("cash_tendered_halere") is not None:
         lines.append(_lr("Přijato hotově:", fmt_kc_whole(receipt["cash_tendered_halere"]), width))
         lines.append(_lr("Vráceno:", fmt_kc_whole(receipt.get("cash_change_halere") or 0), width))
         lines.append(sep)
@@ -155,6 +190,8 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
         vat_s = fmt_kc(v["vat_halere"]).rjust(9)
         gross_s = fmt_kc(v["gross_halere"])
         lines.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
+    if has_voucher_item:
+        lines.append("* Dárkový poukaz nepodléhá DPH")
 
     lines.append(sep)
     footer = shop.get("receipt_footer") or ""
@@ -211,9 +248,18 @@ def format_report_text(
     lines.append(_lr("Počet storen:", str(summary.get("storno_count", 0)), width))
     lines.append(_lr("Tržby hotovost:", fmt_kc_whole(summary.get("cash_halere", 0)), width))
     lines.append(_lr("Tržby karta:", fmt_kc_whole(summary.get("card_halere", 0)), width))
+    voucher_red = int(summary.get("voucher_redeemed_halere", 0) or 0)
+    if voucher_red != 0:
+        lines.append(_lr("Uplatněné poukazy:", fmt_kc_whole(voucher_red), width))
     lines.append(dsep)
     lines.append(_lr("CELKEM TRŽBA:", fmt_kc_whole(summary.get("total_halere", 0)), width))
     lines.append(dsep)
+    voucher_sold = int(summary.get("voucher_sold_halere", 0) or 0)
+    if voucher_sold != 0:
+        goods_tot = int(summary.get("goods_total_halere", int(summary.get("total_halere", 0)) - voucher_sold))
+        lines.append(_lr("Z toho zboží (DPH):", fmt_kc_whole(goods_tot), width))
+        lines.append(_lr("Prodej poukazů (mimo DPH):", fmt_kc_whole(voucher_sold), width))
+        lines.append(sep)
     lines.append("Rozpis DPH:")
     lines.append(_lr("Sazba    Základ       DPH", "Celkem", width))
     for v in summary.get("vat_summary", []):

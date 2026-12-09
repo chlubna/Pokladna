@@ -35,7 +35,7 @@ from .printer import (
 
 
 class ReceiptItemIn(BaseModel):
-    category_id: int = Field(..., ge=1, le=4)
+    category_id: int = Field(..., ge=1, le=5)
     quantity: int = Field(1, ge=1, le=9999)
     unit_price_kc: int = Field(..., ge=1, le=9_999_999)
     discount_type: Literal["none", "percent", "amount"] = "none"
@@ -49,6 +49,7 @@ class CreateReceiptIn(BaseModel):
     cart_discount_type: Literal["none", "percent", "amount"] = "none"
     cart_discount_value: int = Field(0, ge=0)
     cash_tendered_kc: int | None = Field(None, ge=0)
+    voucher_redeemed_kc: int = Field(0, ge=0)
     terminal_ref: str | None = None
     client_request_id: str | None = Field(None, max_length=64)
     print_receipt: bool = True
@@ -264,6 +265,7 @@ def create_app(
                 cash_tendered_kc=body.cash_tendered_kc,
                 terminal_ref=body.terminal_ref,
                 client_request_id=body.client_request_id,
+                voucher_redeemed_kc=body.voucher_redeemed_kc,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -275,7 +277,7 @@ def create_app(
         if created:
             # Okamžitě probuď asynchronní EET worker na pozadí (bez zdržení prodeje)
             worker_wake.set()
-            open_drawer = receipt["payment_method"] == "cash"
+            open_drawer = int(receipt.get("cash_paid_halere") or 0) > 0
             if body.print_receipt:
                 pr = printer_svc.print_text(preview, settings, open_drawer=open_drawer)
                 database.log_print(
@@ -349,7 +351,7 @@ def create_app(
 
         settings = database.get_public_settings()
         preview = format_receipt_text(storno, width=settings["printer_width"], is_copy=False)
-        open_drawer = storno["payment_method"] == "cash"
+        open_drawer = abs(int(storno.get("cash_paid_halere") or 0)) > 0
         pr = printer_svc.print_text(preview, settings, open_drawer=open_drawer)
         database.log_print(
             doc_kind="RECEIPT",

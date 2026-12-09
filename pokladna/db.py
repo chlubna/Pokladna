@@ -22,6 +22,8 @@ from .config import (
     DEFAULT_PIN,
     DEFAULT_SETTINGS,
     LOCAL_TZ,
+    VOUCHER_CATEGORY_ID,
+    VOUCHER_CATEGORY_NAME,
 )
 from .vat import compute_receipt, kc_to_halere
 
@@ -64,6 +66,9 @@ CREATE TABLE IF NOT EXISTS receipts (
     vat_total_halere INTEGER NOT NULL,
     cash_tendered_halere INTEGER,
     cash_change_halere INTEGER,
+    voucher_redeemed_halere INTEGER NOT NULL DEFAULT 0,
+    cash_paid_halere INTEGER NOT NULL DEFAULT 0,
+    card_paid_halere INTEGER NOT NULL DEFAULT 0,
     shop_snapshot_json TEXT NOT NULL,
     payload_sha256 TEXT NOT NULL,
     client_request_id TEXT
@@ -254,6 +259,19 @@ def verify_pin_hash(pin: str, expected_hash: str, salt: str) -> bool:
     return hmac.compare_digest(computed, expected_hash)
 
 
+def resolve_payment_split(row: Any) -> tuple[int, int, int]:
+    """Vrátí (cash_paid_halere, card_paid_halere, voucher_redeemed_halere) i pro staré záznamy před migrací."""
+    v = int(row["voucher_redeemed_halere"] or 0) if "voucher_redeemed_halere" in row.keys() else 0
+    c = int(row["cash_paid_halere"] or 0) if "cash_paid_halere" in row.keys() else 0
+    k = int(row["card_paid_halere"] or 0) if "card_paid_halere" in row.keys() else 0
+    if v != 0 or c != 0 or k != 0:
+        return c, k, v
+    total = int(row["total_halere"] or 0)
+    if row["payment_method"] == "cash":
+        return total, 0, 0
+    return 0, total, 0
+
+
 class Database:
     def __init__(self, db_path: Path = DB_PATH, backup_dir: Path = BACKUP_DIR) -> None:
         self.db_path = Path(db_path)
@@ -298,10 +316,16 @@ class Database:
         conn = self.connect()
         try:
             conn.executescript(SCHEMA_SQL)
-            # Bezpečná migrace pro existující databázi bez client_request_id
+            # Bezpečná migrace pro existující databázi bez client_request_id a sloupců poukazů
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(receipts)").fetchall()}
             if "client_request_id" not in cols:
                 conn.execute("ALTER TABLE receipts ADD COLUMN client_request_id TEXT;")
+            if "voucher_redeemed_halere" not in cols:
+                conn.execute("ALTER TABLE receipts ADD COLUMN voucher_redeemed_halere INTEGER NOT NULL DEFAULT 0;")
+            if "cash_paid_halere" not in cols:
+                conn.execute("ALTER TABLE receipts ADD COLUMN cash_paid_halere INTEGER NOT NULL DEFAULT 0;")
+            if "card_paid_halere" not in cols:
+                conn.execute("ALTER TABLE receipts ADD COLUMN card_paid_halere INTEGER NOT NULL DEFAULT 0;")
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_client_req "
                 "ON receipts(client_request_id) WHERE client_request_id IS NOT NULL;"
@@ -595,9 +619,12 @@ class Database:
         cash_tendered_kc: int | None = None,
         terminal_ref: str | None = None,
         client_request_id: str | None = None,
+        voucher_redeemed_kc: int = 0,
     ) -> tuple[dict[str, Any], bool]:
         if payment_method not in ("cash", "card"):
             raise ValueError("Neplatný způsob platby.")
+        if int(voucher_redeemed_kc or 0) < 0:
+            raise ValueError("Hodnota uplatněného poukazu nemůže být záporná.")
 
         clean_req_id = (client_request_id or "").strip() or None
 
@@ -616,9 +643,12 @@ class Database:
             enriched_items: list[dict[str, Any]] = []
             for item in items_input:
                 cid = int(item["category_id"])
-                if cid not in cats:
+                if cid == VOUCHER_CATEGORY_ID:
+                    cat = {"id": VOUCHER_CATEGORY_ID, "name": VOUCHER_CATEGORY_NAME, "vat_rate": 0}
+                elif cid in cats:
+                    cat = cats[cid]
+                else:
                     raise ValueError(f"Neznámá kategorie zboží: {cid}")
-                cat = cats[cid]
                 raw_custom = str(item.get("custom_name") or "").strip()
                 custom_name = raw_custom if (raw_custom and raw_custom != cat["name"]) else None
                 enriched_items.append(
@@ -636,19 +666,35 @@ class Database:
 
             computed = compute_receipt(enriched_items, cart_discount_type, cart_discount_value)
 
+            goods_total_h = sum(it.total_halere for it in computed.items if it.category_id != VOUCHER_CATEGORY_ID)
+            voucher_redeemed_h = kc_to_halere(int(voucher_redeemed_kc or 0))
+            if voucher_redeemed_h > 0:
+                if goods_total_h <= 0:
+                    raise ValueError("Poukaz nelze uplatnit na nákup dárkového poukazu.")
+                if voucher_redeemed_h > goods_total_h:
+                    raise ValueError("Uplatněný poukaz nesmí převýšit hodnotu zboží (na poukaz se nevrací).")
+
+            remainder_h = computed.total_halere - voucher_redeemed_h
+
             cash_tendered_h: int | None = None
             cash_change_h: int | None = None
-            if payment_method == "cash":
+            cash_paid_h = 0
+            card_paid_h = 0
+            if remainder_h == 0:
+                terminal_status = "none"
+            elif payment_method == "cash":
+                cash_paid_h = remainder_h
                 if cash_tendered_kc is None:
-                    cash_tendered_h = computed.total_halere
+                    cash_tendered_h = remainder_h
                     cash_change_h = 0
                 else:
                     cash_tendered_h = kc_to_halere(int(cash_tendered_kc))
-                    if cash_tendered_h < computed.total_halere:
-                        raise ValueError("Přijatá hotovost je nižší než celková částka k úhradě.")
-                    cash_change_h = cash_tendered_h - computed.total_halere
+                    if cash_tendered_h < remainder_h:
+                        raise ValueError("Přijatá hotovost je nižší než částka k doplatku.")
+                    cash_change_h = cash_tendered_h - remainder_h
                 terminal_status = "none"
             else:
+                card_paid_h = remainder_h
                 terminal_status = "manual"
 
             settings_map = {
@@ -674,6 +720,9 @@ class Database:
                 "created_at_utc": utc_now,
                 "payment_method": payment_method,
                 "total_halere": computed.total_halere,
+                "voucher_redeemed_halere": voucher_redeemed_h,
+                "cash_paid_halere": cash_paid_h,
+                "card_paid_halere": card_paid_h,
                 "items": [
                     {
                         "category_id": it.category_id,
@@ -698,8 +747,9 @@ class Database:
                     cart_discount_type, cart_discount_value, cart_discount_halere,
                     total_discount_halere, total_halere, net_total_halere, vat_total_halere,
                     cash_tendered_halere, cash_change_halere,
+                    voucher_redeemed_halere, cash_paid_halere, card_paid_halere,
                     shop_snapshot_json, payload_sha256, client_request_id
-                ) VALUES (?, 'SALE', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, 'SALE', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     receipt_no,
@@ -720,6 +770,9 @@ class Database:
                     computed.vat_total_halere,
                     cash_tendered_h,
                     cash_change_h,
+                    voucher_redeemed_h,
+                    cash_paid_h,
+                    card_paid_h,
                     json.dumps(shop_snapshot, ensure_ascii=False),
                     payload_sha256,
                     clean_req_id,
@@ -767,18 +820,33 @@ class Database:
 
             eet_enabled = settings_map.get("eet_enabled", "0") == "1"
             eet_env = settings_map.get("eet_env", "playground") or "playground"
+            # Do EET 2.0 se posílá jen reálně přijatá platba (hotovost / karta); čistý poukaz s doplatkem 0 Kč se neposílá
+            eet_should_send = eet_enabled and (cash_paid_h + card_paid_h) != 0
             conn.execute(
                 """
                 INSERT INTO eet_submissions(receipt_id, status, env, created_at_utc, next_retry_at_utc)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (receipt_id, "PENDING" if eet_enabled else "DISABLED", eet_env, utc_now, utc_now if eet_enabled else None),
+                (
+                    receipt_id,
+                    "PENDING" if eet_should_send else "DISABLED",
+                    eet_env,
+                    utc_now,
+                    utc_now if eet_should_send else None,
+                ),
             )
 
             self._log_audit(
                 conn,
                 "RECEIPT_CREATED",
-                {"receipt_no": receipt_no, "payment_method": payment_method, "total_halere": computed.total_halere},
+                {
+                    "receipt_no": receipt_no,
+                    "payment_method": payment_method,
+                    "total_halere": computed.total_halere,
+                    "voucher_redeemed_halere": voucher_redeemed_h,
+                    "cash_paid_halere": cash_paid_h,
+                    "card_paid_halere": card_paid_h,
+                },
                 ref_id=receipt_id,
             )
 
@@ -826,6 +894,8 @@ class Database:
                 json.dumps(hash_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
             ).hexdigest()
 
+            orig_cash_paid, orig_card_paid, orig_voucher_red = resolve_payment_split(orig)
+
             cur = conn.execute(
                 """
                 INSERT INTO receipts(
@@ -836,8 +906,9 @@ class Database:
                     cart_discount_type, cart_discount_value, cart_discount_halere,
                     total_discount_halere, total_halere, net_total_halere, vat_total_halere,
                     cash_tendered_halere, cash_change_halere,
+                    voucher_redeemed_halere, cash_paid_halere, card_paid_halere,
                     shop_snapshot_json, payload_sha256
-                ) VALUES (?, 'STORNO', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+                ) VALUES (?, 'STORNO', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
                 """,
                 (
                     receipt_no,
@@ -847,7 +918,7 @@ class Database:
                     local_now,
                     business_date,
                     orig["payment_method"],
-                    "none" if orig["payment_method"] == "cash" else "manual_storno",
+                    "none" if orig_card_paid == 0 else "manual_storno",
                     -orig["subtotal_halere"],
                     -orig["item_discount_halere"],
                     orig["cart_discount_type"],
@@ -857,6 +928,9 @@ class Database:
                     -orig["total_halere"],
                     -orig["net_total_halere"],
                     -orig["vat_total_halere"],
+                    -orig_voucher_red,
+                    -orig_cash_paid,
+                    -orig_card_paid,
                     orig["shop_snapshot_json"],
                     payload_sha256,
                 ),
@@ -903,12 +977,19 @@ class Database:
 
             eet_enabled = settings_map.get("eet_enabled", "0") == "1"
             eet_env = settings_map.get("eet_env", "playground") or "playground"
+            eet_should_send = eet_enabled and (orig_cash_paid + orig_card_paid) != 0
             conn.execute(
                 """
                 INSERT INTO eet_submissions(receipt_id, status, env, created_at_utc, next_retry_at_utc)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (storno_id, "PENDING" if eet_enabled else "DISABLED", eet_env, utc_now, utc_now if eet_enabled else None),
+                (
+                    storno_id,
+                    "PENDING" if eet_should_send else "DISABLED",
+                    eet_env,
+                    utc_now,
+                    utc_now if eet_should_send else None,
+                ),
             )
 
             self._log_audit(
@@ -979,6 +1060,10 @@ class Database:
             ).fetchone()
 
             data = dict(row)
+            c_paid, k_paid, v_red = resolve_payment_split(row)
+            data["cash_paid_halere"] = c_paid
+            data["card_paid_halere"] = k_paid
+            data["voucher_redeemed_halere"] = v_red
             data["shop"] = json.loads(data.pop("shop_snapshot_json"))
             data["items"] = items
             data["vat_summary"] = vat_summary
@@ -1011,6 +1096,7 @@ class Database:
             SELECT r.id, r.receipt_no, r.doc_type, r.storno_of_id, r.storno_reason,
                    r.created_at_local, r.business_date, r.payment_method,
                    r.total_halere, r.total_discount_halere,
+                   r.voucher_redeemed_halere, r.cash_paid_halere, r.card_paid_halere,
                    s.id AS storno_by_id, s.receipt_no AS storno_by_no,
                    orig.receipt_no AS storno_of_no,
                    (SELECT COUNT(*) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_count,
@@ -1033,6 +1119,10 @@ class Database:
             result = []
             for r in rows:
                 d = dict(r)
+                c_paid, k_paid, v_red = resolve_payment_split(r)
+                d["cash_paid_halere"] = c_paid
+                d["card_paid_halere"] = k_paid
+                d["voucher_redeemed_halere"] = v_red
                 d["is_stornoed"] = d["storno_by_id"] is not None
                 result.append(d)
             return result
@@ -1066,8 +1156,9 @@ class Database:
                     SUM(CASE WHEN doc_type = 'STORNO' THEN 1 ELSE 0 END) AS storno_count,
                     COALESCE(SUM(CASE WHEN doc_type = 'SALE' THEN total_halere ELSE 0 END), 0) AS sale_total_halere,
                     COALESCE(SUM(CASE WHEN doc_type = 'STORNO' THEN total_halere ELSE 0 END), 0) AS storno_total_halere,
-                    COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_halere ELSE 0 END), 0) AS cash_halere,
-                    COALESCE(SUM(CASE WHEN payment_method = 'card' THEN total_halere ELSE 0 END), 0) AS card_halere,
+                    COALESCE(SUM(CASE WHEN voucher_redeemed_halere != 0 OR cash_paid_halere != 0 OR card_paid_halere != 0 THEN cash_paid_halere WHEN payment_method = 'cash' THEN total_halere ELSE 0 END), 0) AS cash_halere,
+                    COALESCE(SUM(CASE WHEN voucher_redeemed_halere != 0 OR cash_paid_halere != 0 OR card_paid_halere != 0 THEN card_paid_halere WHEN payment_method = 'card' THEN total_halere ELSE 0 END), 0) AS card_halere,
+                    COALESCE(SUM(voucher_redeemed_halere), 0) AS voucher_redeemed_halere,
                     COALESCE(SUM(total_halere), 0) AS total_halere,
                     COALESCE(SUM(net_total_halere), 0) AS net_total_halere,
                     COALESCE(SUM(vat_total_halere), 0) AS vat_total_halere,
@@ -1115,6 +1206,10 @@ class Database:
 
             last_z = conn.execute("SELECT * FROM z_reports ORDER BY id DESC LIMIT 1").fetchone()
 
+        cat_list = [dict(r) for r in cat_rows]
+        voucher_sold_h = sum(int(c["total_halere"] or 0) for c in cat_list if int(c["category_id"]) == VOUCHER_CATEGORY_ID)
+        total_h = int(agg["total_halere"] or 0)
+
         return {
             "doc_count": int(agg["doc_count"] or 0),
             "sale_count": int(agg["sale_count"] or 0),
@@ -1123,7 +1218,10 @@ class Database:
             "storno_total_halere": int(agg["storno_total_halere"] or 0),
             "cash_halere": int(agg["cash_halere"] or 0),
             "card_halere": int(agg["card_halere"] or 0),
-            "total_halere": int(agg["total_halere"] or 0),
+            "voucher_redeemed_halere": int(agg["voucher_redeemed_halere"] or 0),
+            "voucher_sold_halere": voucher_sold_h,
+            "goods_total_halere": total_h - voucher_sold_h,
+            "total_halere": total_h,
             "net_total_halere": int(agg["net_total_halere"] or 0),
             "vat_total_halere": int(agg["vat_total_halere"] or 0),
             "discount_total_halere": int(agg["discount_total_halere"] or 0),
@@ -1132,7 +1230,7 @@ class Database:
             "first_created_utc": agg["first_created_utc"],
             "last_created_utc": agg["last_created_utc"],
             "vat_summary": [dict(r) for r in vat_rows],
-            "category_summary": [dict(r) for r in cat_rows],
+            "category_summary": cat_list,
             "last_z_report": dict(last_z) if last_z else None,
         }
 
@@ -1163,8 +1261,9 @@ class Database:
                     SUM(CASE WHEN doc_type = 'STORNO' THEN 1 ELSE 0 END) AS storno_count,
                     COALESCE(SUM(CASE WHEN doc_type = 'SALE' THEN total_halere ELSE 0 END), 0) AS sale_total_halere,
                     COALESCE(SUM(CASE WHEN doc_type = 'STORNO' THEN total_halere ELSE 0 END), 0) AS storno_total_halere,
-                    COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_halere ELSE 0 END), 0) AS cash_halere,
-                    COALESCE(SUM(CASE WHEN payment_method = 'card' THEN total_halere ELSE 0 END), 0) AS card_halere,
+                    COALESCE(SUM(CASE WHEN voucher_redeemed_halere != 0 OR cash_paid_halere != 0 OR card_paid_halere != 0 THEN cash_paid_halere WHEN payment_method = 'cash' THEN total_halere ELSE 0 END), 0) AS cash_halere,
+                    COALESCE(SUM(CASE WHEN voucher_redeemed_halere != 0 OR cash_paid_halere != 0 OR card_paid_halere != 0 THEN card_paid_halere WHEN payment_method = 'card' THEN total_halere ELSE 0 END), 0) AS card_halere,
+                    COALESCE(SUM(voucher_redeemed_halere), 0) AS voucher_redeemed_halere,
                     COALESCE(SUM(total_halere), 0) AS total_halere,
                     COALESCE(SUM(net_total_halere), 0) AS net_total_halere,
                     COALESCE(SUM(vat_total_halere), 0) AS vat_total_halere,
@@ -1214,11 +1313,16 @@ class Database:
 
             period_start = last_z["created_at_utc"] if last_z else agg["first_created_utc"]
             last_receipt_id = agg["last_receipt_id"] if agg["last_receipt_id"] is not None else (last_z["last_receipt_id"] if last_z else None)
+            voucher_sold_h = sum(int(c["total_halere"] or 0) for c in cat_rows if int(c["category_id"]) == VOUCHER_CATEGORY_ID)
+            total_h = int(agg["total_halere"] or 0)
 
             summary_payload = {
                 "sale_total_halere": int(agg["sale_total_halere"] or 0),
                 "storno_total_halere": int(agg["storno_total_halere"] or 0),
                 "discount_total_halere": int(agg["discount_total_halere"] or 0),
+                "voucher_redeemed_halere": int(agg["voucher_redeemed_halere"] or 0),
+                "voucher_sold_halere": voucher_sold_h,
+                "goods_total_halere": total_h - voucher_sold_h,
                 "vat_summary": vat_rows,
                 "category_summary": cat_rows,
             }
@@ -1290,8 +1394,9 @@ class Database:
                     SUM(CASE WHEN doc_type = 'STORNO' THEN 1 ELSE 0 END) AS storno_count,
                     COALESCE(SUM(CASE WHEN doc_type = 'SALE' THEN total_halere ELSE 0 END), 0) AS sale_total_halere,
                     COALESCE(SUM(CASE WHEN doc_type = 'STORNO' THEN total_halere ELSE 0 END), 0) AS storno_total_halere,
-                    COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_halere ELSE 0 END), 0) AS cash_halere,
-                    COALESCE(SUM(CASE WHEN payment_method = 'card' THEN total_halere ELSE 0 END), 0) AS card_halere,
+                    COALESCE(SUM(CASE WHEN voucher_redeemed_halere != 0 OR cash_paid_halere != 0 OR card_paid_halere != 0 THEN cash_paid_halere WHEN payment_method = 'cash' THEN total_halere ELSE 0 END), 0) AS cash_halere,
+                    COALESCE(SUM(CASE WHEN voucher_redeemed_halere != 0 OR cash_paid_halere != 0 OR card_paid_halere != 0 THEN card_paid_halere WHEN payment_method = 'card' THEN total_halere ELSE 0 END), 0) AS card_halere,
+                    COALESCE(SUM(voucher_redeemed_halere), 0) AS voucher_redeemed_halere,
                     COALESCE(SUM(total_halere), 0) AS total_halere,
                     COALESCE(SUM(net_total_halere), 0) AS net_total_halere,
                     COALESCE(SUM(vat_total_halere), 0) AS vat_total_halere,
@@ -1349,10 +1454,16 @@ class Database:
             else:
                 report_no = self._next_z_report_no(conn, date_to)
 
+            voucher_sold_h = sum(int(c["total_halere"] or 0) for c in cat_rows if int(c["category_id"]) == VOUCHER_CATEGORY_ID)
+            total_h = int(agg["total_halere"] or 0)
+
             summary_payload = {
                 "sale_total_halere": int(agg["sale_total_halere"] or 0),
                 "storno_total_halere": int(agg["storno_total_halere"] or 0),
                 "discount_total_halere": int(agg["discount_total_halere"] or 0),
+                "voucher_redeemed_halere": int(agg["voucher_redeemed_halere"] or 0),
+                "voucher_sold_halere": voucher_sold_h,
+                "goods_total_halere": total_h - voucher_sold_h,
                 "vat_summary": vat_rows,
                 "category_summary": cat_rows,
                 "date_from": date_from,
@@ -1522,6 +1633,8 @@ class Database:
                 SELECT r.id, r.receipt_no, r.doc_type, r.created_at_local, r.business_date,
                        r.payment_method, r.total_halere, r.net_total_halere, r.vat_total_halere,
                        r.total_discount_halere, r.storno_reason,
+                       r.voucher_redeemed_halere, r.cash_paid_halere, r.card_paid_halere,
+                       (SELECT COALESCE(SUM(ri.total_halere), 0) FROM receipt_items ri WHERE ri.receipt_id = r.id AND ri.category_id = 5) AS voucher_sold_halere,
                        orig.receipt_no AS storno_of_no,
                        orig.business_date AS storno_of_date
                 FROM receipts r
@@ -1545,6 +1658,11 @@ class Database:
             out: list[dict[str, Any]] = []
             for r in rows:
                 d = dict(r)
+                c_paid, k_paid, v_red = resolve_payment_split(r)
+                d["cash_paid_halere"] = c_paid
+                d["card_paid_halere"] = k_paid
+                d["voucher_redeemed_halere"] = v_red
+                d["voucher_sold_halere"] = int(r["voucher_sold_halere"] or 0)
                 d["vat_by_rate"] = vat_map.get(r["id"], {})
                 out.append(d)
             return out
@@ -1614,7 +1732,8 @@ class Database:
                 """
                 SELECT e.id AS submission_id, e.receipt_id, e.status, e.attempt_count,
                        e.created_at_utc AS submission_created_utc,
-                       r.receipt_no, r.doc_type, r.created_at_local, r.total_halere
+                       r.receipt_no, r.doc_type, r.created_at_local, r.total_halere,
+                       r.voucher_redeemed_halere, r.cash_paid_halere, r.card_paid_halere, r.payment_method
                 FROM eet_submissions e
                 JOIN receipts r ON r.id = e.receipt_id
                 WHERE e.status = 'PENDING'
@@ -1720,14 +1839,6 @@ class Database:
                 "sent_count": int(row["sent_count"] or 0),
                 "oldest_unsent_utc": row["oldest_unsent_utc"],
             }
-
-    def set_setting(self, key: str, value: str) -> None:
-        utc_now, _, _ = now_timestamps()
-        with self.transaction() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES (?, ?, ?)",
-                (key, str(value), utc_now),
-            )
 
     def compute_period_stats(self, date_from: str, date_to: str) -> dict[str, Any]:
         """Detailní manažerská statistika za období [date_from, date_to] (YYYY-MM-DD)."""

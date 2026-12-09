@@ -1,5 +1,8 @@
 /* Pokladna - dotykové rozhraní pro Redmi Pad SE */
 
+const VOUCHER_CATEGORY_ID = 5;
+const VOUCHER_CATEGORY_NAME = "Dárkový poukaz";
+
 const state = {
   categories: [],
   settings: {},
@@ -9,13 +12,16 @@ const state = {
   calcInput: "",        // aktuální zadávané číslo (Kč nebo ks před ×)
   // Košík
   cart: [],             // [{ category_id, category_name, vat_rate, quantity, unit_price_kc }]
+  voucherRedeemedKc: 0, // uplatněný dárkový poukaz na aktuální košík (Kč)
   cartRequestId: null,  // idempotency klíč pro aktuální košík
   isSubmittingSale: false,
   pendingSalePromise: null,
   isSubmittingStorno: false,
   isSubmittingZ: false,
-  // Cash modal
+  // Cash & Voucher modal
   cashTenderedStr: "",
+  voucherModalInputStr: "",
+  voucherModalSource: null,
   // PIN session cache pro Nastavení
   unlockedPin: null,
   pinResolver: null,
@@ -466,21 +472,42 @@ function addEntryToCart(category) {
   renderCart();
 }
 
+function addVoucherToCart() {
+  addEntryToCart({
+    id: VOUCHER_CATEGORY_ID,
+    name: VOUCHER_CATEGORY_NAME,
+    vat_rate: 0,
+  });
+}
+
 /* ==================== KOŠÍK & VÝPOČTY ==================== */
 
 function computeCartPreview() {
   let finalKc = 0;
+  let goodsKc = 0;
+  let voucherSoldKc = 0;
   const lineTotals = [];
   const byVat = {};
 
   for (const item of state.cart) {
     const lineSub = item.quantity * item.unit_price_kc;
     finalKc += lineSub;
+    if (item.category_id === VOUCHER_CATEGORY_ID) {
+      voucherSoldKc += lineSub;
+    } else {
+      goodsKc += lineSub;
+    }
     lineTotals.push({ lineSub });
     byVat[item.vat_rate] = (byVat[item.vat_rate] || 0) + lineSub;
   }
 
-  return { finalKc, lineTotals, byVat };
+  if (state.voucherRedeemedKc > goodsKc) {
+    state.voucherRedeemedKc = goodsKc;
+  }
+  const voucherAppliedKc = Math.max(0, Math.min(state.voucherRedeemedKc, goodsKc));
+  const dueKc = Math.max(0, finalKc - voucherAppliedKc);
+
+  return { finalKc, goodsKc, voucherSoldKc, voucherAppliedKc, dueKc, lineTotals, byVat };
 }
 
 function renderCart() {
@@ -506,12 +533,17 @@ function renderCart() {
     list.innerHTML = "";
     state.cart.forEach((item, idx) => {
       const lt = calc.lineTotals[idx];
+      const isVoucher = item.category_id === VOUCHER_CATEGORY_ID;
       const catObj = state.categories.find((c) => c.id === item.category_id);
-      const t = getCategoryTheme(catObj?.color);
+      const t = isVoucher
+        ? { badgeBg: "#ede9fe", badgeText: "#5b21b6", border: "#8b5cf6" }
+        : getCategoryTheme(catObj?.color);
       const displayName = (item.custom_name || "").trim() || item.category_name;
       const catNote = item.custom_name && item.custom_name !== item.category_name
         ? ` • ${escapeHtml(item.category_name)}`
         : "";
+      const vatBadgeText = isVoucher ? "Mimo DPH" : `${item.vat_rate}%`;
+      const vatSubText = isVoucher ? "Mimo DPH (poukaz)" : `DPH ${item.vat_rate} %`;
       const row = document.createElement("div");
       row.className = "cart-item";
       row.dataset.idx = idx;
@@ -520,10 +552,10 @@ function renderCart() {
           <div class="cart-item-title">
             <span class="cart-item-idx">#${idx + 1}</span>
             <span>${escapeHtml(displayName)}</span>
-            <span class="vat-tag" style="background:${t.badgeBg};color:${t.badgeText};border-color:${t.border};">${item.vat_rate}%</span>
+            <span class="vat-tag" style="background:${t.badgeBg};color:${t.badgeText};border-color:${t.border};">${vatBadgeText}</span>
           </div>
           <div class="cart-item-sub">
-            ${item.quantity} ks × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč • DPH ${item.vat_rate} %${catNote}
+            ${item.quantity} ks × ${item.unit_price_kc.toLocaleString("cs-CZ")} Kč • ${vatSubText}${catNote}
           </div>
         </div>
         <div class="cart-item-right">
@@ -540,7 +572,7 @@ function renderCart() {
   const vatParts = Object.keys(calc.byVat)
     .map(Number)
     .sort((a, b) => b - a)
-    .map((r) => `${r}%: ${calc.byVat[r].toLocaleString("cs-CZ")} Kč`);
+    .map((r) => (r === 0 ? `Poukaz: ${calc.byVat[r].toLocaleString("cs-CZ")} Kč` : `${r}%: ${calc.byVat[r].toLocaleString("cs-CZ")} Kč`));
   $("#cart-vat-mini").textContent = vatParts.join("  •  ");
 
   $("#cart-total").textContent = `${calc.finalKc.toLocaleString("cs-CZ")} Kč`;
@@ -632,38 +664,161 @@ function setPayButtonsDisabled(disabled) {
 
 function openCashModal() {
   if (state.isSubmittingSale || state.cart.length === 0) return;
-  const { finalKc } = computeCartPreview();
   state.cashTenderedStr = "";
   setPayButtonsDisabled(false);
-  const dueText = `${finalKc.toLocaleString("cs-CZ")} Kč`;
-  $("#cash-due").textContent = dueText;
-  $("#cash-due-big").textContent = dueText;
   renderCashModal();
   $("#modal-cash").classList.remove("hidden");
 }
 
 function renderCashModal() {
-  const { finalKc } = computeCartPreview();
+  const { finalKc, goodsKc, voucherAppliedKc, dueKc } = computeCartPreview();
+  const dueText = `${dueKc.toLocaleString("cs-CZ")} Kč`;
+  $("#cash-due").textContent = dueText;
+  $("#cash-due-big").textContent = dueText;
+
+  const vBtn = $("#btn-cash-voucher");
+  const vLbl = $("#cash-voucher-btn-label");
+  if (vBtn && vLbl) {
+    vBtn.disabled = goodsKc <= 0;
+    vBtn.classList.toggle("is-active", voucherAppliedKc > 0);
+    vLbl.textContent =
+      voucherAppliedKc > 0
+        ? `Poukaz: -${voucherAppliedKc.toLocaleString("cs-CZ")} Kč (upravit)`
+        : goodsKc <= 0
+        ? "Poukaz nelze na poukaz"
+        : "Uplatnit poukaz";
+  }
+
+  const subEl = $("#cash-due-sub");
+  const lblEl = $("#cash-due-label");
+  if (subEl) {
+    if (voucherAppliedKc > 0) {
+      subEl.textContent = `Nákup ${finalKc.toLocaleString("cs-CZ")} Kč − poukaz ${voucherAppliedKc.toLocaleString("cs-CZ")} Kč`;
+      subEl.classList.remove("hidden");
+      if (lblEl) lblEl.textContent = dueKc > 0 ? "Doplatek hotově" : "Doplatek (uhrazeno poukazem)";
+    } else {
+      subEl.classList.add("hidden");
+      if (lblEl) lblEl.textContent = "K úhradě";
+    }
+  }
+
+  const printSub = $("#cash-print-sub");
+  const noprintSub = $("#cash-noprint-sub");
+  if (printSub && noprintSub) {
+    if (dueKc === 0) {
+      printSub.textContent = "účtenka (poukaz)";
+      noprintSub.textContent = "jen uložit";
+    } else {
+      printSub.textContent = "účtenka + šuplík";
+      noprintSub.textContent = "jen šuplík";
+    }
+  }
+
   const tendered = parseInt(state.cashTenderedStr || "0", 10);
-  const change = tendered - finalKc;
+  const change = tendered - dueKc;
   $("#cash-tendered").textContent = `${tendered.toLocaleString("cs-CZ")} Kč`;
   $("#cash-change").textContent =
-    tendered === 0
+    dueKc === 0 || tendered === 0
       ? "0 Kč"
       : change >= 0
       ? `${change.toLocaleString("cs-CZ")} Kč`
       : `chybí ${Math.abs(change).toLocaleString("cs-CZ")} Kč`;
-  const blockConfirm = state.isSubmittingSale || (tendered > 0 && tendered < finalKc);
+  const blockConfirm = state.isSubmittingSale || (dueKc > 0 && tendered > 0 && tendered < dueKc);
   $("#btn-cash-confirm-print").disabled = blockConfirm;
   $("#btn-cash-confirm-noprint").disabled = blockConfirm;
 }
 
+function renderCardModal() {
+  const { finalKc, goodsKc, voucherAppliedKc, dueKc } = computeCartPreview();
+  $("#card-due").textContent = `${dueKc.toLocaleString("cs-CZ")} Kč`;
+
+  const vBtn = $("#btn-card-voucher");
+  const vLbl = $("#card-voucher-btn-label");
+  if (vBtn && vLbl) {
+    vBtn.disabled = goodsKc <= 0;
+    vBtn.classList.toggle("is-active", voucherAppliedKc > 0);
+    vLbl.textContent =
+      voucherAppliedKc > 0
+        ? `Poukaz: -${voucherAppliedKc.toLocaleString("cs-CZ")} Kč (upravit)`
+        : goodsKc <= 0
+        ? "Poukaz nelze na poukaz"
+        : "Uplatnit poukaz";
+  }
+
+  const subEl = $("#card-due-sub");
+  const lblEl = $("#card-due-label");
+  const hintEl = $("#card-pay-hint");
+  if (voucherAppliedKc > 0) {
+    if (subEl) {
+      subEl.textContent = `Nákup ${finalKc.toLocaleString("cs-CZ")} Kč − poukaz ${voucherAppliedKc.toLocaleString("cs-CZ")} Kč`;
+      subEl.classList.remove("hidden");
+    }
+    if (lblEl) lblEl.textContent = dueKc > 0 ? "Doplatek kartou" : "Doplatek (uhrazeno poukazem)";
+    if (hintEl) {
+      hintEl.textContent =
+        dueKc === 0
+          ? "Celý nákup je hrazen dárkovým poukazem – platební terminál není potřeba."
+          : "Zadejte doplatek na platebním terminálu a po schválení platbu potvrďte.";
+    }
+  } else {
+    if (subEl) subEl.classList.add("hidden");
+    if (lblEl) lblEl.textContent = "K úhradě kartou";
+    if (hintEl) hintEl.textContent = "Zadejte částku na platebním terminálu a po schválení platbu potvrďte.";
+  }
+}
+
+function openVoucherModal(source) {
+  const { goodsKc } = computeCartPreview();
+  if (goodsKc <= 0) {
+    showToast("Poukaz nelze uplatnit na nákup dárkového poukazu.", { error: true });
+    return;
+  }
+  state.voucherModalSource = source;
+  state.voucherModalInputStr = state.voucherRedeemedKc > 0 ? String(state.voucherRedeemedKc) : "";
+  renderVoucherModal();
+  $("#modal-voucher").classList.remove("hidden");
+}
+
+function renderVoucherModal() {
+  const { finalKc, goodsKc } = computeCartPreview();
+  const entered = parseInt(state.voucherModalInputStr || "0", 10);
+  const applied = Math.min(entered, goodsKc);
+  $("#voucher-max-due").textContent = `${goodsKc.toLocaleString("cs-CZ")} Kč`;
+  $("#voucher-input-display").textContent = `${entered.toLocaleString("cs-CZ")} Kč`;
+
+  const warnEl = $("#voucher-cap-warn");
+  if (warnEl) {
+    if (entered > goodsKc) {
+      const rem = Math.max(0, finalKc - applied);
+      warnEl.textContent = `Na poukaz se nevrací – uplatní se max. ${applied.toLocaleString("cs-CZ")} Kč (doplatek ${rem.toLocaleString("cs-CZ")} Kč).`;
+      warnEl.classList.remove("hidden");
+    } else {
+      warnEl.classList.add("hidden");
+    }
+  }
+}
+
+function confirmVoucherModal() {
+  const { goodsKc } = computeCartPreview();
+  const entered = parseInt(state.voucherModalInputStr || "0", 10);
+  state.voucherRedeemedKc = Math.max(0, Math.min(entered, goodsKc));
+  state.cashTenderedStr = "";
+  closeModal("modal-voucher");
+  if (state.voucherModalSource === "cash") {
+    renderCashModal();
+  } else if (state.voucherModalSource === "card") {
+    renderCardModal();
+  }
+}
+
 async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = true) {
   if (state.isSubmittingSale || state.cart.length === 0) return;
+  const { voucherAppliedKc, dueKc } = computeCartPreview();
   state.isSubmittingSale = true;
   setPayButtonsDisabled(true);
   closeModal("modal-cash");
   closeModal("modal-card");
+  closeModal("modal-voucher");
 
   if (!state.cartRequestId) {
     state.cartRequestId = newRequestId();
@@ -677,7 +832,8 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
       custom_name: (it.custom_name || "").trim() || null,
     })),
     payment_method: paymentMethod,
-    cash_tendered_kc: cashTenderedKc,
+    cash_tendered_kc: dueKc === 0 ? null : cashTenderedKc,
+    voucher_redeemed_kc: voucherAppliedKc,
     client_request_id: state.cartRequestId,
     print_receipt: printReceipt,
   };
@@ -690,6 +846,7 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
       });
 
       state.cart = [];
+      state.voucherRedeemedKc = 0;
       state.cartRequestId = null;
       renderCart();
       setTimeout(() => refreshEetStatus(), 900);
@@ -921,6 +1078,18 @@ function setReceiptsRange(range) {
   loadReceipts();
 }
 
+function formatPaymentShort(r) {
+  const v = Number(r.voucher_redeemed_halere || 0);
+  const c = Number(r.cash_paid_halere || 0);
+  const k = Number(r.card_paid_halere || 0);
+  if (v !== 0) {
+    if (c === 0 && k === 0) return "Poukaz";
+    if (c !== 0) return "Poukaz + Hot.";
+    return "Poukaz + Karta";
+  }
+  return r.payment_method === "cash" ? "Hotově" : "Karta";
+}
+
 async function loadReceipts() {
   const df = $("#rec-date-from").value;
   const dt = $("#rec-date-to").value;
@@ -932,10 +1101,13 @@ async function loadReceipts() {
 
   const data = await api(`/api/receipts?${params.toString()}`);
   const s = data.summary;
+  const vRed = Number(s.voucher_redeemed_halere || 0);
+  const voucherKpi = vRed !== 0 ? `<div class="kpi-card"><span>Uplatněné poukazy</span><strong>${fmtKcWhole(vRed)}</strong></div>` : "";
   $("#rec-summary-strip").innerHTML = `
     <div class="kpi-card"><span>Celkem tržba</span><strong>${fmtKcWhole(s.total_halere)}</strong></div>
     <div class="kpi-card"><span>Hotovost</span><strong>${fmtKcWhole(s.cash_halere)}</strong></div>
     <div class="kpi-card"><span>Karta</span><strong>${fmtKcWhole(s.card_halere)}</strong></div>
+    ${voucherKpi}
     <div class="kpi-card"><span>Prodejů / Storen</span><strong>${s.sale_count} / ${s.storno_count}</strong></div>
   `;
 
@@ -965,7 +1137,7 @@ async function loadReceipts() {
       <td><strong>${escapeHtml(r.receipt_no)}</strong></td>
       <td>${fmtTime(r.created_at_local)}</td>
       <td>${r.doc_type === "SALE" ? "Prodej" : "Storno"}</td>
-      <td>${r.payment_method === "cash" ? "Hotově" : "Karta"}</td>
+      <td>${formatPaymentShort(r)}</td>
       <td>${escapeHtml(r.items_preview || "-")}</td>
       <td class="num">${fmtKcWhole(r.total_halere)}</td>
       <td>${statusBadge}</td>
@@ -993,10 +1165,16 @@ async function loadReports() {
     api("/api/reports/z"),
   ]);
 
+  const vRedRep = Number(summary.voucher_redeemed_halere || 0);
+  const voucherRepKpi =
+    vRedRep !== 0
+      ? `<div class="kpi-card"><span>Uplatněné poukazy</span><strong>${fmtKcWhole(vRedRep)}</strong></div>`
+      : "";
   $("#rep-kpi-grid").innerHTML = `
     <div class="kpi-card"><span>Tržba (${escapeHtml(summary.period_label)})</span><strong>${fmtKcWhole(summary.total_halere)}</strong></div>
     <div class="kpi-card"><span>Hotovost</span><strong>${fmtKcWhole(summary.cash_halere)}</strong></div>
     <div class="kpi-card"><span>Platební karta</span><strong>${fmtKcWhole(summary.card_halere)}</strong></div>
+    ${voucherRepKpi}
     <div class="kpi-card"><span>Prodeje / Storna</span><strong>${summary.sale_count} / ${summary.storno_count}</strong></div>
   `;
 
@@ -1006,7 +1184,7 @@ async function loadReports() {
         .map(
           (v) => `
           <tr>
-            <td><strong>${v.vat_rate} %</strong></td>
+            <td><strong>${v.vat_rate === 0 ? "0 % (mimo DPH)" : `${v.vat_rate} %`}</strong></td>
             <td class="num">${fmtKcDec(v.net_halere)}</td>
             <td class="num">${fmtKcDec(v.vat_halere)}</td>
             <td class="num">${fmtKcDec(v.gross_halere)}</td>
@@ -1347,8 +1525,10 @@ async function switchView(viewName) {
 function wireEvents() {
   $$(".nav-tab").forEach((b) => (b.onclick = () => switchView(b.dataset.view)));
 
-  // Numpad
-  $$(".num-btn").forEach((b) => (b.onclick = () => handleCalcKey(b.dataset.key)));
+  // Numpad + tlačítko prodeje poukazu
+  $$(".num-btn[data-key]").forEach((b) => (b.onclick = () => handleCalcKey(b.dataset.key)));
+  const btnAddVoucher = $("#btn-add-voucher");
+  if (btnAddVoucher) btnAddVoucher.onclick = () => addVoucherToCart();
 
   // Košík item akce (klepnutí na × smaže, klepnutí na řádek upraví název/poznámku)
   $("#cart-items").addEventListener("click", (e) => {
@@ -1401,6 +1581,7 @@ function wireEvents() {
 
   $("#btn-clear-cart").onclick = () => {
     state.cart = [];
+    state.voucherRedeemedKc = 0;
     state.cartRequestId = null;
     renderCart();
   };
@@ -1431,7 +1612,7 @@ function wireEvents() {
     state.cashTenderedStr = "";
     renderCashModal();
   };
-  $$(".cnum-btn").forEach((b) => {
+  $$(".cnum-btn[data-ckey]").forEach((b) => {
     b.onclick = () => {
       const k = b.dataset.ckey;
       if (k === "BACK") state.cashTenderedStr = state.cashTenderedStr.slice(0, -1);
@@ -1440,20 +1621,52 @@ function wireEvents() {
     };
   });
   const triggerCashConfirm = (withPrint) => {
-    const { finalKc } = computeCartPreview();
+    const { dueKc } = computeCartPreview();
     const tendered = parseInt(state.cashTenderedStr || "0", 10);
-    submitSale("cash", tendered > 0 ? tendered : finalKc, withPrint);
+    submitSale("cash", dueKc === 0 ? null : tendered > 0 ? tendered : dueKc, withPrint);
   };
   $("#btn-cash-confirm-print").onclick = () => triggerCashConfirm(true);
   $("#btn-cash-confirm-noprint").onclick = () => triggerCashConfirm(false);
+
+  // Uplatnění poukazu (otevíráno z modálu Hotově i Kartou)
+  $("#btn-cash-voucher").onclick = () => openVoucherModal("cash");
+  $("#btn-card-voucher").onclick = () => openVoucherModal("card");
+  $$(".bill-btn[data-vquick]").forEach((b) => {
+    b.onclick = () => {
+      state.voucherModalInputStr = b.dataset.vquick;
+      renderVoucherModal();
+    };
+  });
+  $("#btn-voucher-full").onclick = () => {
+    const { goodsKc } = computeCartPreview();
+    state.voucherModalInputStr = String(goodsKc);
+    renderVoucherModal();
+  };
+  $("#btn-voucher-clear").onclick = () => {
+    state.voucherModalInputStr = "";
+    state.voucherRedeemedKc = 0;
+    confirmVoucherModal();
+  };
+  $$(".cnum-btn[data-vkey]").forEach((b) => {
+    b.onclick = () => {
+      const k = b.dataset.vkey;
+      if (k === "BACK") {
+        state.voucherModalInputStr = state.voucherModalInputStr.slice(0, -1);
+      } else if (state.voucherModalInputStr.length < 7) {
+        if (state.voucherModalInputStr === "" && k === "0") return;
+        state.voucherModalInputStr += k;
+      }
+      renderVoucherModal();
+    };
+  });
+  $("#btn-voucher-apply-confirm").onclick = confirmVoucherModal;
 
   // Platba kartou
   const openCardModal = () => {
     if (state.isSubmittingSale || state.cart.length === 0) return;
     toggleMobileCartDrawer(false);
     setPayButtonsDisabled(false);
-    const { finalKc } = computeCartPreview();
-    $("#card-due").textContent = `${finalKc.toLocaleString("cs-CZ")} Kč`;
+    renderCardModal();
     $("#modal-card").classList.remove("hidden");
   };
   $("#btn-pay-card").onclick = openCardModal;

@@ -24,6 +24,10 @@ def build_receipts_csv_bytes(rows: list[dict[str, Any]]) -> bytes:
             "Účetní den",
             "Způsob platby",
             "Celkem s DPH (Kč)",
+            "Hotově (Kč)",
+            "Kartou (Kč)",
+            "Uplatněný poukaz (Kč)",
+            "Prodej poukazů (Kč)",
             "Základ DPH (Kč)",
             "DPH celkem (Kč)",
             "Základ 21% (Kč)",
@@ -42,6 +46,18 @@ def build_receipts_csv_bytes(rows: list[dict[str, Any]]) -> bytes:
     def _csv_num(halere: int) -> str:
         return fmt_kc(halere).replace(" ", "")
 
+    def _pay_label(r: dict[str, Any]) -> str:
+        v_red = int(r.get("voucher_redeemed_halere") or 0)
+        c_paid = int(r.get("cash_paid_halere") or 0)
+        k_paid = int(r.get("card_paid_halere") or 0)
+        if v_red != 0:
+            if c_paid == 0 and k_paid == 0:
+                return "Poukaz"
+            if c_paid != 0:
+                return "Poukaz + Hotovost"
+            return "Poukaz + Karta"
+        return "Hotovost" if r["payment_method"] == "cash" else "Karta"
+
     for r in rows:
         vb = r["vat_by_rate"]
         v21 = vb.get(21, {"net_halere": 0, "vat_halere": 0, "gross_halere": 0})
@@ -53,8 +69,12 @@ def build_receipts_csv_bytes(rows: list[dict[str, Any]]) -> bytes:
                 "Prodej" if r["doc_type"] == "SALE" else "Storno",
                 r["created_at_local"],
                 r["business_date"],
-                "Hotovost" if r["payment_method"] == "cash" else "Karta",
+                _pay_label(r),
                 _csv_num(r["total_halere"]),
+                _csv_num(int(r.get("cash_paid_halere") or 0)),
+                _csv_num(int(r.get("card_paid_halere") or 0)),
+                _csv_num(int(r.get("voucher_redeemed_halere") or 0)),
+                _csv_num(int(r.get("voucher_sold_halere") or 0)),
                 _csv_num(r["net_total_halere"]),
                 _csv_num(r["vat_total_halere"]),
                 _csv_num(v21["net_halere"]),

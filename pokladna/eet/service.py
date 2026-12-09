@@ -183,6 +183,14 @@ class EetService:
                 new_attempts = prev_attempts + 1
                 prvni_zaslani = prev_attempts == 0
 
+                c_paid = int(item.get("cash_paid_halere") or 0)
+                k_paid = int(item.get("card_paid_halere") or 0)
+                v_red = int(item.get("voucher_redeemed_halere") or 0)
+                if v_red != 0 or c_paid != 0 or k_paid != 0:
+                    eet_amount_h = c_paid + k_paid
+                else:
+                    eet_amount_h = int(item["total_halere"])
+
                 resp: EetResponse = client.send_sale(
                     cert,
                     eic_popl=eic,
@@ -190,7 +198,7 @@ class EetService:
                     id_pokl=id_pokl,
                     porad_cis=str(item["receipt_no"]),
                     dat_trzby=str(item["created_at_local"]),
-                    celk_trzba_halere=int(item["total_halere"]),
+                    celk_trzba_halere=eet_amount_h,
                     prvni_zaslani=prvni_zaslani,
                     overeni=False,
                     http_client=self._http_client,
