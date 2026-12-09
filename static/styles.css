@@ -1740,13 +1740,15 @@ html, body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  padding: 24px;
+  padding: 12px;
   touch-action: none;
+  overflow: hidden;
 }
 
 .screensaver-inner {
   text-align: center;
-  transition: transform 2.5s ease-in-out;
+  transition: transform 3.5s ease-in-out;
+  will-change: transform;
 }
 
 .screensaver-time {
@@ -1757,6 +1759,7 @@ html, body {
   font-variant-numeric: tabular-nums;
   color: #34b86a;
   text-shadow: 0 0 28px rgba(52, 184, 106, 0.2);
+  transition: color 3s ease-in-out, text-shadow 3s ease-in-out;
 }
 
 .screensaver-date {
@@ -1766,6 +1769,7 @@ html, body {
   color: #2ea35e;
   opacity: 0.92;
   letter-spacing: 0.01em;
+  transition: color 3s ease-in-out, opacity 3s ease-in-out;
 }
 
 .screensaver-namedays {
@@ -1776,19 +1780,49 @@ html, body {
   font-size: clamp(20px, 2.8vw, 32px);
   font-weight: 500;
   color: #25854c;
+  transition: color 3s ease-in-out;
 }
 
 .screensaver-namedays strong {
   color: #34b86a;
   font-weight: 800;
+  transition: color 3s ease-in-out;
 }
 
 .screensaver-hint {
   position: fixed;
-  bottom: 24px;
+  bottom: 20px;
   font-size: 14px;
   font-weight: 600;
   color: #1f3b2b;
+  transition: color 3s ease-in-out;
+}
+
+/* Po cca 1 hodině nečinnosti spořič výrazně ztmavne (šetří oči i displej) */
+.screensaver.is-dimmed .screensaver-time {
+  color: #0e3b21;
+  text-shadow: none;
+}
+
+.screensaver.is-dimmed .screensaver-date {
+  color: #0c311b;
+  opacity: 0.9;
+}
+
+.screensaver.is-dimmed .screensaver-namedays {
+  color: #0a2816;
+}
+
+.screensaver.is-dimmed .screensaver-namedays strong {
+  color: #0e3b21;
+}
+
+.screensaver.is-dimmed .screensaver-hint {
+  color: #0a1710;
+}
+
+.screensaver.is-dimmed .screensaver-eet-alerts {
+  opacity: 0.55;
 }
 
 /* =========================================================================

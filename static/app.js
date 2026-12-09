@@ -37,6 +37,7 @@ const state = {
   // Spořič obrazovky
   idleTimer: null,
   screensaverActive: false,
+  screensaverStartedAt: null,
   namedaysDate: null,
   // Mobilní režim ("auto" | "mobile" | "tablet")
   uiModePref: localStorage.getItem("pokladna_ui_mode") || "auto",
@@ -256,13 +257,36 @@ function updateClock() {
     ssDate.textContent = dateStr.charAt(0).toUpperCase() + dateStr.slice(1);
   }
   if (state.screensaverActive) {
-    const inner = $("#screensaver-inner");
-    if (inner) {
-      const dx = Math.round((Math.random() - 0.5) * 36);
-      const dy = Math.round((Math.random() - 0.5) * 24);
-      inner.style.transform = `translate(${dx}px, ${dy}px)`;
+    const ssEl = $("#screensaver");
+    if (
+      ssEl &&
+      state.screensaverStartedAt &&
+      Date.now() - state.screensaverStartedAt >= 60 * 60 * 1000
+    ) {
+      ssEl.classList.add("is-dimmed");
     }
+    moveScreensaverContent();
   }
+}
+
+function moveScreensaverContent() {
+  const inner = $("#screensaver-inner");
+  if (!inner) return;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const iw = inner.offsetWidth;
+  const ih = inner.offsetHeight;
+  // Cca 1 cm bezpečný okraj od stran a horní hrany; dole místo navíc pro text nápovědy
+  const marginX = 38;
+  const marginTop = 38;
+  const marginBottom = 56;
+  const maxDx = Math.max(0, Math.floor((vw - iw) / 2 - marginX));
+  const maxUp = Math.max(0, Math.floor((vh - ih) / 2 - marginTop));
+  const maxDown = Math.max(0, Math.floor((vh - ih) / 2 - marginBottom));
+  const dx = maxDx > 0 ? Math.round((Math.random() * 2 - 1) * maxDx) : 0;
+  const dy =
+    maxUp + maxDown > 0 ? Math.round(-maxUp + Math.random() * (maxUp + maxDown)) : 0;
+  inner.style.transform = `translate(${dx}px, ${dy}px)`;
 }
 
 async function loadNamedays() {
@@ -282,17 +306,27 @@ async function loadNamedays() {
 
 function showScreensaver() {
   if (state.screensaverActive) return;
+  const ssEl = $("#screensaver");
+  const inner = $("#screensaver-inner");
+  ssEl.classList.remove("is-dimmed");
+  if (inner) inner.style.transform = "translate(0px, 0px)";
   updateClock();
   loadNamedays();
   refreshEetStatus();
+  state.screensaverStartedAt = Date.now();
   state.screensaverActive = true;
-  $("#screensaver").classList.remove("hidden");
+  ssEl.classList.remove("hidden");
 }
 
 function hideScreensaver() {
   if (!state.screensaverActive) return;
   state.screensaverActive = false;
-  $("#screensaver").classList.add("hidden");
+  state.screensaverStartedAt = null;
+  const ssEl = $("#screensaver");
+  ssEl.classList.add("hidden");
+  ssEl.classList.remove("is-dimmed");
+  const inner = $("#screensaver-inner");
+  if (inner) inner.style.transform = "translate(0px, 0px)";
   resetIdleTimer();
 }
 
