@@ -1698,6 +1698,27 @@ html, body {
   border-color: #fb7185;
 }
 
+.toast.toast-print-error {
+  padding: 16px 24px;
+  border-width: 3px;
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+
+.toast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.toast-sub {
+  font-size: 14px;
+  font-weight: 700;
+  opacity: 0.92;
+  letter-spacing: 0;
+}
+
 .toast-btn {
   border: none;
   background: rgba(255, 255, 255, 0.2);

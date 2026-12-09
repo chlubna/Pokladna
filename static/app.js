@@ -100,10 +100,14 @@ function fmtTime(iso) {
   });
 }
 
+const PRINT_ERROR_MSG = "CHYBA TISKU - ZKONTROLUJTE TISKÁRNU";
+
 function showToast(msg, opts = {}) {
   const el = document.createElement("div");
-  el.className = `toast ${opts.error ? "error" : ""}`;
-  el.innerHTML = `<span>${escapeHtml(msg)}</span>`;
+  el.className = `toast ${opts.error ? "error" : ""} ${opts.printError ? "toast-print-error" : ""}`.trim();
+  el.innerHTML = opts.subMsg
+    ? `<div class="toast-text"><div class="toast-main">${escapeHtml(msg)}</div><div class="toast-sub">${escapeHtml(opts.subMsg)}</div></div>`
+    : `<span class="toast-main">${escapeHtml(msg)}</span>`;
   if (opts.actionLabel && opts.onAction) {
     const btn = document.createElement("button");
     btn.className = "toast-btn";
@@ -116,6 +120,16 @@ function showToast(msg, opts = {}) {
   }
   $("#toast-container").appendChild(el);
   setTimeout(() => el.remove(), opts.duration || 4500);
+}
+
+function showPrintErrorToast(subMsg = "", opts = {}) {
+  showToast(PRINT_ERROR_MSG, {
+    ...opts,
+    error: true,
+    printError: true,
+    subMsg,
+    duration: opts.duration || 7000,
+  });
 }
 
 function escapeHtml(str) {
@@ -883,18 +897,20 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
         paymentMethod === "cash" && receipt.cash_change_halere > 0
           ? ` • Vrátit: ${fmtKcWhole(receipt.cash_change_halere)}`
           : "";
-      const errKind = printReceipt ? "chyba tisku" : "chyba otevření šuplíku";
-      const printWarn =
-        receipt.print_result?.status === "error"
-          ? ` (Pozor: ${errKind}: ${receipt.print_result.error_message})`
-          : "";
-
-      showToast(`Doklad ${receipt.receipt_no} uložen${changeNote}${printWarn}`, {
-        error: receipt.print_result?.status === "error",
-        duration: 6500,
-        actionLabel: "Náhled účtenky",
-        onAction: () => openReceiptPreviewModal(receipt),
-      });
+      const savedLine = `Doklad ${receipt.receipt_no} uložen${changeNote}`;
+      if (receipt.print_result?.status === "error") {
+        showPrintErrorToast(savedLine, {
+          duration: 7500,
+          actionLabel: "Náhled účtenky",
+          onAction: () => openReceiptPreviewModal(receipt),
+        });
+      } else {
+        showToast(savedLine, {
+          duration: 6500,
+          actionLabel: "Náhled účtenky",
+          onAction: () => openReceiptPreviewModal(receipt),
+        });
+      }
     } catch (err) {
       showToast(err.message, { error: true });
     } finally {
@@ -962,9 +978,11 @@ function openReceiptPreviewModal(receipt) {
     try {
       const res = await api(`/api/receipts/${receipt.id}/reprint`, { method: "POST" });
       $("#preview-paper").textContent = res.preview_text;
-      showToast(res.status === "error" ? `Chyba tisku: ${res.error_message}` : "Kopie připravena / vytištěna", {
-        error: res.status === "error",
-      });
+      if (res.status === "error") {
+        showPrintErrorToast();
+      } else {
+        showToast("Kopie připravena / vytištěna");
+      }
     } catch (err) {
       showToast(err.message, { error: true });
     }
@@ -1060,10 +1078,17 @@ async function confirmStorno() {
       headers: pin ? { "X-POS-PIN": pin } : {},
       body: JSON.stringify({ reason }),
     });
-    showToast(`Vystaveno storno ${storno.receipt_no}`, {
-      actionLabel: "Náhled storna",
-      onAction: () => openReceiptPreviewModal(storno),
-    });
+    if (storno.print_result?.status === "error") {
+      showPrintErrorToast(`Vystaveno storno ${storno.receipt_no}`, {
+        actionLabel: "Náhled storna",
+        onAction: () => openReceiptPreviewModal(storno),
+      });
+    } else {
+      showToast(`Vystaveno storno ${storno.receipt_no}`, {
+        actionLabel: "Náhled storna",
+        onAction: () => openReceiptPreviewModal(storno),
+      });
+    }
     setTimeout(() => refreshEetStatus(), 900);
     if ($("#view-receipts").classList.contains("active")) {
       loadReceipts();
@@ -1283,7 +1308,11 @@ function renderZReportsTable() {
           async () => {
             const rep = await api(`/api/reports/z/${z.id}/reprint`, { method: "POST" });
             $("#preview-paper").textContent = rep.preview_text;
-            showToast("Kopie Z-uzávěrky vytištěna / připravena");
+            if (rep.status === "error") {
+              showPrintErrorToast();
+            } else {
+              showToast("Kopie Z-uzávěrky vytištěna / připravena");
+            }
           },
           () => openZEmailModal(z)
         );
@@ -1742,14 +1771,15 @@ function wireEvents() {
   $("#btn-manual-drawer").onclick = async () => {
     try {
       const res = await api("/api/drawer/open", { method: "POST" });
-      showToast(
-        res.status === "error"
-          ? `Šuplík se nepodařilo otevřít: ${res.error_message}`
-          : res.driver === "mock"
-          ? "Šuplík (náhledový režim – impulz odeslán)"
-          : "Pokladní zásuvka otevřena",
-        { error: res.status === "error" }
-      );
+      if (res.status === "error") {
+        showPrintErrorToast();
+      } else {
+        showToast(
+          res.driver === "mock"
+            ? "Šuplík (náhledový režim – impulz odeslán)"
+            : "Pokladní zásuvka otevřena"
+        );
+      }
     } catch (err) {
       showToast(err.message, { error: true });
     }
@@ -1821,12 +1851,11 @@ function wireEvents() {
       async () => {
         try {
           const res = await api(`/api/reports/x/print?${qs}`, { method: "POST" });
-          showToast(
-            res.status === "error"
-              ? `Chyba tisku: ${res.error_message}`
-              : "Přehled odeslán na tiskárnu",
-            { error: res.status === "error" }
-          );
+          if (res.status === "error") {
+            showPrintErrorToast();
+          } else {
+            showToast("Přehled odeslán na tiskárnu");
+          }
         } catch (err) {
           showToast(err.message, { error: true });
         }
@@ -1868,7 +1897,11 @@ function wireEvents() {
           method: "POST",
           headers: pin ? { "X-POS-PIN": pin } : {},
         });
-        showToast(`Z-uzávěrka ${z.report_no} vytvořena`);
+        if (z.print_result?.status === "error") {
+          showPrintErrorToast(`Z-uzávěrka ${z.report_no} vytvořena`);
+        } else {
+          showToast(`Z-uzávěrka ${z.report_no} vytvořena`);
+        }
         openSimplePreviewModal(`Denní Z-uzávěrka ${z.report_no}`, z.preview_text);
         loadReports();
       } catch (err) {
@@ -1887,6 +1920,9 @@ function wireEvents() {
         headers: state.unlockedPin ? { "X-POS-PIN": state.unlockedPin } : {},
       });
       openSimplePreviewModal("Testovací tisk", res.preview_text);
+      if (res.status === "error") {
+        showPrintErrorToast();
+      }
     } catch (err) {
       showToast(err.message, { error: true });
     }

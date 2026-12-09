@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import select
 import threading
@@ -12,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import LOCAL_TZ, VOUCHER_CATEGORY_ID
+
+logger = logging.getLogger("pokladna.printer")
 
 # ESC/POS konstanty pro Epson TM-T88V + pokladní zásuvku Virtuos C410 (RJ11/DK)
 ESC = b"\x1b"
@@ -410,6 +413,7 @@ class PrinterService:
                 error_message=None,
             )
         except Exception as exc:
+            logger.error("Chyba tisku (%s): %s", device, exc)
             return PrintResult(
                 driver="epson_usb",
                 status="error",
@@ -443,6 +447,7 @@ class PrinterService:
                 error_message=None,
             )
         except Exception as exc:
+            logger.error("Chyba otevření pokladní zásuvky (%s): %s", device, exc)
             return PrintResult(
                 driver="epson_usb",
                 status="error",
