@@ -14,7 +14,7 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 - **Síť a přístupy:**
   - **Tailscale (trvalá vzdálená správa i po převozu do obchodu):** IP `100.95.234.63` (`pokladna.tailbf4054.ts.net`), účet `chlubna@gmail.com`, expirace klíče vypnutá (*No expiry*).
   - **SSH bez hesla z tohoto Windows PC (`pc-obyvak`):** klíč `C:\Users\chlub\.ssh\id_ed25519` nahraný do `/home/pokladna/.ssh/authorized_keys` (`ssh pokladna@100.95.234.63`).
-  - **Sudo:** Po dobu instalací je aktivní `/etc/sudoers.d/pokladna-setup` (`NOPASSWD: ALL`). Před ostrým nasazením zvážit odebrání.
+  - **Sudo:** Aktivní `/etc/sudoers.d/pokladna-setup` (`NOPASSWD: ALL`) — záměrně ponecháváme i v ostrém provozu pro pohodlné vzdálené updaty (pokladna je jen ve vnitřní síti za `ufw` + Tailscale).
   - **Lokální síť (LAN):** `enp1s0f0` (MAC `6c:4b:90:a4:1a:33`), spravuje `NetworkManager`, aktuálně doma DHCP `192.168.50.124/24` + běží `avahi-daemon` (`http://pokladna.local`).
   - *Proč ponecháno DHCP:* V květinářství může být jiná podsíť routeru — s DHCP se Lenovo po převozu hned připojí a pevná IP se pak nastaví jako DHCP rezervace na routeru v obchodě pro MAC `6c:4b:90:a4:1a:33`.
 
@@ -107,6 +107,5 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
    - `sudo systemctl stop pokladna.service`
    - `/opt/pokladna/venv/bin/python /opt/pokladna/app/scripts/reset_for_production.py --yes-wipe-test-data`
    - `sudo systemctl start pokladna.service`
-2. Volitelně odebrat dočasný `/etc/sudoers.d/pokladna-setup`, až nebudou potřeba další instalace.
-3. Po převozu do květinářství nastavit na tamním routeru DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
-4. Před 1. 1. 2027 zapnout v *Nastavení* ostré odesílání EET 2.0 (`eet_enabled=1`).
+2. Po převozu do květinářství nastavit na tamním routeru DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
+3. Před 1. 1. 2027 zapnout v *Nastavení* ostré odesílání EET 2.0 (`eet_enabled=1`).

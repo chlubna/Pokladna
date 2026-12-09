@@ -12,7 +12,7 @@
 
 ## Zbývá až před ostrým startem v obchodě
 - [ ] Spustit `scripts/reset_for_production.py --yes-wipe-test-data` (při zastavené `pokladna.service`).
-- [ ] Volitelně odebrat `/etc/sudoers.d/pokladna-setup`.
+- [x] `/etc/sudoers.d/pokladna-setup` — ponecháme beze změny pro pohodlné vzdálené updaty (pokladna je jen ve vnitřní síti za `ufw` + Tailscale).
 - [ ] Na routeru v květinářství nastavit DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
 - [ ] Před 1. 1. 2027 zapnout v Nastavení odesílání EET 2.0 (`eet_enabled=1`).
 
