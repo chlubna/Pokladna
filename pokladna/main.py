@@ -23,7 +23,8 @@ from . import __version__
 from .config import APP_DIR, LOCAL_TZ
 from .db import Database
 from .eet.service import EetService
-from .mailer import build_receipts_csv_bytes, send_email_smtp
+from .mailer import build_receipts_csv_bytes, get_recipients, send_email_smtp
+from .outbox import OutboxService, _next_retry_iso
 from .stats_report import send_preview_stats_email
 from .printer import (
     PrinterService,
@@ -127,6 +128,7 @@ def create_app(
     database = db or Database()
     printer_svc = printer or PrinterService()
     eet_svc = eet_service or EetService(database)
+    outbox_svc = OutboxService(database)
 
     worker_stop = threading.Event()
     worker_wake = threading.Event()
@@ -138,11 +140,19 @@ def create_app(
                 eet_svc.process_queue_once(limit=20)
             except Exception:
                 pass
+            try:
+                outbox_svc.process_email_queue_once(limit=10)
+            except Exception:
+                pass
             now_mono = time.monotonic()
             if now_mono - last_maint >= 300.0:
                 last_maint = now_mono
                 try:
                     eet_svc.check_alerts_and_maintenance()
+                except Exception:
+                    pass
+                try:
+                    outbox_svc.retry_gdrive_if_due(force=False)
                 except Exception:
                     pass
             worker_wake.wait(timeout=5.0)
@@ -246,6 +256,7 @@ def create_app(
             "settings": database.get_public_settings(),
             "today_summary": database.compute_period_summary(date_from=today, date_to=today),
             "eet_status": eet_svc.get_status_summary(),
+            "outbox_status": outbox_svc.get_status_summary(),
         }
 
     @app.post("/api/pin/verify")
@@ -595,6 +606,8 @@ def create_app(
         )
 
         subject = f"{pub_settings.get('shop_name', 'Pokladna')} – {title} {z['report_no']}"
+        effective_recipients = recipients_override if recipients_override is not None else get_recipients(raw_settings)
+
         try:
             recipients = send_email_smtp(
                 raw_settings,
@@ -602,9 +615,37 @@ def create_app(
                 body_text=text,
                 recipients_override=recipients_override,
             )
-        except Exception as exc:
+        except ValueError as exc:
             database.log_audit_event("Z_REPORT_EMAIL_ERROR", {"report_no": z["report_no"], "error": str(exc)}, ref_id=z["id"])
             raise HTTPException(status_code=400, detail=f"Chyba odeslání e-mailu: {exc}") from exc
+        except Exception as exc:
+            if not effective_recipients or not str(raw_settings.get("smtp_host", "") or "").strip():
+                database.log_audit_event("Z_REPORT_EMAIL_ERROR", {"report_no": z["report_no"], "error": str(exc)}, ref_id=z["id"])
+                raise HTTPException(status_code=400, detail=f"Chyba odeslání e-mailu: {exc}") from exc
+            row = database.enqueue_email(
+                kind="Z_REPORT_MANUAL",
+                label=f"{title} {z['report_no']}",
+                recipients=effective_recipients,
+                subject=subject,
+                body_text=text,
+                dedup_key=f"z_manual:{z['id']}:{','.join(sorted(effective_recipients))}",
+                initial_error=str(exc),
+                next_retry_at_utc=_next_retry_iso(1),
+                attempt_count=1,
+            )
+            worker_wake.set()
+            database.log_audit_event(
+                "Z_REPORT_EMAIL_QUEUED",
+                {"report_no": z["report_no"], "outbox_id": row["id"], "error": str(exc)[:300]},
+                ref_id=z["id"],
+            )
+            return {
+                "ok": True,
+                "queued": True,
+                "outbox_id": row["id"],
+                "recipients": effective_recipients,
+                "error": str(exc),
+            }
 
         database.log_audit_event("Z_REPORT_EMAILED", {"report_no": z["report_no"], "recipients": recipients}, ref_id=z["id"])
         return {"ok": True, "recipients": recipients}
@@ -721,7 +762,35 @@ def create_app(
 
     @app.get("/api/eet/status")
     def get_eet_status() -> dict[str, Any]:
-        return eet_svc.get_status_summary()
+        st = eet_svc.get_status_summary()
+        st["outbox_status"] = outbox_svc.get_status_summary()
+        return st
+
+    @app.get("/api/outbox/status")
+    def get_outbox_status() -> dict[str, Any]:
+        return outbox_svc.get_status_summary()
+
+    @app.post("/api/outbox/process")
+    def process_outbox_now() -> dict[str, Any]:
+        database.force_retry_all_outbox()
+        email_res = outbox_svc.process_email_queue_once(limit=50)
+        gdrive_res = outbox_svc.retry_gdrive_if_due(force=False)
+        return {
+            "email": email_res,
+            "gdrive": gdrive_res,
+            "outbox_status": outbox_svc.get_status_summary(),
+        }
+
+    @app.delete("/api/outbox/{outbox_id}")
+    def cancel_outbox_item(
+        outbox_id: int,
+        x_pos_pin: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        require_pin("pin_protect_settings", x_pos_pin)
+        ok = database.cancel_outbox_email(outbox_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Položka ve frontě nebyla nalezena.")
+        return {"ok": True, "outbox_status": outbox_svc.get_status_summary()}
 
     @app.post("/api/eet/verify")
     def verify_eet_connection(x_pos_pin: str | None = Header(default=None)) -> dict[str, Any]:

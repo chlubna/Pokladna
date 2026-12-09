@@ -42,6 +42,7 @@ const state = {
   uiModePref: localStorage.getItem("pokladna_ui_mode") || "auto",
   mobileCartOpen: false,
   eetStatus: null,
+  outboxStatus: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -304,9 +305,13 @@ async function bootstrap() {
   const lockBtn = $("#btn-lock-app");
   if (lockBtn) lockBtn.classList.toggle("hidden", !data.settings.pin_protect_app);
 
+  if (data.outbox_status) {
+    state.outboxStatus = data.outbox_status;
+  }
   if (data.eet_status) {
     renderEetStatus(data.eet_status);
   }
+  renderOutboxStatus(state.outboxStatus);
 
   renderCategories();
   renderCalc();
@@ -1302,7 +1307,12 @@ async function confirmZEmail() {
       body: JSON.stringify({ recipient }),
     });
     closeModal("modal-z-email");
-    showToast(`Odesláno na: ${res.recipients.join(", ")}`);
+    if (res.queued) {
+      showToast("Internet/SMTP nedostupné – uzávěrka uložena do fronty a odešle se automaticky.", { duration: 6000 });
+      refreshEetStatus();
+    } else {
+      showToast(`Odesláno na: ${res.recipients.join(", ")}`);
+    }
   } catch (err) {
     showToast(err.message, { error: true });
     btn.disabled = false;
@@ -1996,6 +2006,11 @@ function wireEvents() {
   $$(".pin-btn").forEach((b) => (b.onclick = () => handlePinKey(b.dataset.pkey)));
   $$("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.dataset.close)));
 
+  const outboxBadge = $("#outbox-badge");
+  if (outboxBadge) {
+    outboxBadge.onclick = () => openOutboxDetailModal();
+  }
+
   // Spořič obrazovky: ruční spuštění klepnutím na hodiny, probuzení lehkým potažením (touch i pointer) nebo dvojklikem
   $("#live-clock").onclick = () => showScreensaver();
   const ssEl = $("#screensaver");
@@ -2187,8 +2202,95 @@ async function refreshEetStatus() {
   } catch (_) {}
 }
 
+function renderScreensaverAlerts() {
+  const ssBox = $("#screensaver-eet-alerts");
+  if (!ssBox) return;
+  const alerts = [
+    ...(state.eetStatus?.screensaver_alerts || []),
+    ...(state.outboxStatus?.screensaver_alerts || []),
+  ];
+  if (!alerts.length) {
+    ssBox.classList.add("hidden");
+    ssBox.innerHTML = "";
+  } else {
+    ssBox.classList.remove("hidden");
+    ssBox.innerHTML = alerts
+      .map(
+        (a) =>
+          `<div class="ss-alert-line"><span class="ss-alert-red">${escapeHtml(a.red)}</span>` +
+          (a.blue ? `<span class="ss-alert-blue">${escapeHtml(a.blue)}</span>` : "") +
+          `</div>`
+      )
+      .join("");
+  }
+}
+
+function renderOutboxStatus(ob) {
+  state.outboxStatus = ob || null;
+  const badge = $("#outbox-badge");
+  if (badge) {
+    const overdue = Number(ob?.overdue_total || 0);
+    if (overdue > 0) {
+      badge.textContent = `⚠ Fronta (${overdue})`;
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+  }
+  renderScreensaverAlerts();
+}
+
+function openOutboxDetailModal() {
+  const ob = state.outboxStatus;
+  if (!ob) return;
+  const lines = [];
+  if (ob.pending_emails && ob.pending_emails.length) {
+    lines.push("NEODESLANÉ E-MAILY VE FRONTĚ:");
+    lines.push("------------------------------------------");
+    for (const em of ob.pending_emails) {
+      lines.push(`• ${em.label}`);
+      lines.push(`  Komu: ${(em.recipients || []).join(", ")}`);
+      lines.push(`  Čeká: ${em.age_hours} h (pokusů: ${em.attempt_count})`);
+      if (em.last_error) lines.push(`  Chyba: ${em.last_error}`);
+      lines.push("");
+    }
+  }
+  if (ob.gdrive && ob.gdrive.status === "error") {
+    lines.push("ZÁLOHA DATABÁZE NA GOOGLE DRIVE:");
+    lines.push("------------------------------------------");
+    lines.push(`• Upload selhává již ${ob.gdrive.age_hours} h`);
+    if (ob.gdrive.last_error) lines.push(`  Chyba: ${ob.gdrive.last_error}`);
+    lines.push("");
+  }
+  if (!lines.length) {
+    lines.push("Fronta je prázdná, vše bylo úspěšně odesláno.");
+  } else {
+    lines.push("Pokladna se pokouší odeslání automaticky opakovat.");
+  }
+  openSimplePreviewModal(
+    "Fronta odchozích úloh",
+    lines.join("\n"),
+    async () => {
+      try {
+        const res = await api("/api/outbox/process", { method: "POST" });
+        if (res.outbox_status) renderOutboxStatus(res.outbox_status);
+        const sent = res.email?.sent || 0;
+        showToast(sent > 0 ? `Odesláno e-mailů: ${sent}` : "Pokus o odeslání dokončen");
+        closeModal("modal-preview");
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    },
+    null,
+    "Zkusit odeslat nyní"
+  );
+}
+
 function renderEetStatus(st) {
   state.eetStatus = st;
+  if (st && st.outbox_status) {
+    state.outboxStatus = st.outbox_status;
+  }
 
   // 1. Horní lišta: stavový odznak
   const badge = $("#eet-badge");
@@ -2214,25 +2316,8 @@ function renderEetStatus(st) {
     }
   }
 
-  // 2. Spořič obrazovky nad hodinami (červená + modrá věta drobným písmem)
-  const ssBox = $("#screensaver-eet-alerts");
-  if (ssBox) {
-    const alerts = st?.screensaver_alerts || [];
-    if (!alerts.length) {
-      ssBox.classList.add("hidden");
-      ssBox.innerHTML = "";
-    } else {
-      ssBox.classList.remove("hidden");
-      ssBox.innerHTML = alerts
-        .map(
-          (a) =>
-            `<div class="ss-alert-line"><span class="ss-alert-red">${escapeHtml(a.red)}</span>` +
-            (a.blue ? `<span class="ss-alert-blue">${escapeHtml(a.blue)}</span>` : "") +
-            `</div>`
-        )
-        .join("");
-    }
-  }
+  // 2. Horní lišta outbox (> 6 h) + spořič obrazovky nad hodinami (EET + E-maily + Google Drive)
+  renderOutboxStatus(state.outboxStatus);
 
   // 3. Info box certifikátu v Nastavení
   const certBox = $("#eet-cert-info");

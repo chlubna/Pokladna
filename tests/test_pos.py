@@ -466,3 +466,74 @@ def test_voucher_sale_redemption_storno_zreport_and_eet(tmp_path: Path):
     assert "Uplatněný poukaz (Kč)" in csv_text
     assert "Prodej poukazů (Kč)" in csv_text
     assert "Poukaz + Hotovost" in csv_text
+
+
+def test_email_outbox_queue_retry_and_6h_alerts(tmp_path: Path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import pokladna.main as main_mod
+    import pokladna.outbox as outbox_mod
+
+    db = Database(db_path=tmp_path / "pokladna_outbox.db", backup_dir=tmp_path / "backups")
+    db.update_settings_and_categories(
+        {
+            "shop_name": "Květinka",
+            "report_email_2": "ucetni@example.cz",
+            "smtp_host": "smtp.example.cz",
+        },
+        None,
+    )
+    app = create_app(db=db, start_eet_worker=False)
+    tc = TestClient(app)
+
+    # Vytvoř prodej + Z-uzávěrku
+    tc.post("/api/receipts", json={"items": [{"category_id": 1, "quantity": 1, "unit_price_kc": 200}], "payment_method": "cash"})
+    z = tc.post("/api/reports/z").json()
+
+    # 1. Simuluj výpadek internetu/SMTP při ručním odeslání Z-uzávěrky -> musí se zafrontovat
+    def fail_smtp(*args, **kwargs):
+        raise OSError("Síť je nedostupná")
+
+    monkeypatch.setattr(main_mod, "send_email_smtp", fail_smtp)
+    monkeypatch.setattr(outbox_mod, "send_email_smtp", fail_smtp)
+
+    resp = tc.post(f"/api/reports/z/{z['id']}/email", json={"recipient": "ucetni@example.cz"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["queued"] is True
+
+    # 2. Čerstvě zafrontovaná položka (< 6 h) -> žádné upozornění na spořiči / v horní liště
+    st_fresh = tc.get("/api/outbox/status").json()
+    assert st_fresh["pending_email_count"] == 1
+    assert st_fresh["overdue_total"] == 0
+    assert st_fresh["screensaver_alerts"] == []
+
+    # 3. Posuneme čas vytvoření e-mailu a chyby Google Drive na před 7 hodin -> objeví se 2 alerty (> 6 h)
+    old_utc = (datetime.now(timezone.utc) - timedelta(hours=7)).isoformat(timespec="seconds")
+    with db.transaction() as conn:
+        conn.execute("UPDATE email_outbox SET created_at_utc = ?, next_retry_at_utc = ?", (old_utc, old_utc))
+    db.set_setting("gdrive_last_status", "error")
+    db.set_setting("gdrive_failed_since_utc", old_utc)
+    db.set_setting("gdrive_last_error", "network unreachable")
+
+    st_old = tc.get("/api/outbox/status").json()
+    assert st_old["overdue_email_count"] == 1
+    assert st_old["gdrive"]["overdue"] is True
+    assert st_old["overdue_total"] == 2
+    assert len(st_old["screensaver_alerts"]) == 2
+    assert any("Nepodařilo se odeslat e-mail" in a["red"] for a in st_old["screensaver_alerts"])
+    assert any("Google Drive" in a["red"] for a in st_old["screensaver_alerts"])
+
+    # 4. Internet se vrátí -> /api/outbox/process úspěšně odešle e-mail a odstraní jeho alert
+    sent_calls = []
+
+    def ok_smtp(settings, subject, body_text, attachment=None, recipients_override=None, body_html=None):
+        sent_calls.append({"subject": subject, "recipients": recipients_override})
+        return recipients_override or []
+
+    monkeypatch.setattr(outbox_mod, "send_email_smtp", ok_smtp)
+    proc = tc.post("/api/outbox/process").json()
+    assert proc["email"]["sent"] == 1
+    assert len(sent_calls) == 1
+    assert proc["outbox_status"]["pending_email_count"] == 0
+    assert proc["outbox_status"]["overdue_email_count"] == 0

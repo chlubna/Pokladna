@@ -355,7 +355,17 @@ class EetService:
             self.db.log_audit_event("EET_ALERT_EMAIL_SENT", {"recipients": recipients, "subject": subject})
             return True
         except Exception as exc:
-            self.db.log_audit_event("EET_ALERT_EMAIL_FAILED", {"error": str(exc)[:300]})
+            self.db.enqueue_email(
+                kind="EET_ALERT",
+                label="Upozornění EET 2.0",
+                recipients=recipients,
+                subject=subject,
+                body_text=body,
+                dedup_key=f"eet_alert:{cooldown_key}",
+                initial_error=str(exc),
+                attempt_count=1,
+            )
+            self.db.log_audit_event("EET_ALERT_EMAIL_QUEUED", {"error": str(exc)[:300]})
             return False
 
     def check_alerts_and_maintenance(self) -> dict[str, Any]:

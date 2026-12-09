@@ -497,10 +497,23 @@ def send_scheduled_stats_emails(db: Database, today_str: str | None = None) -> d
                     )
                     result["monthly_sent"] = prev_m_key
                 except Exception as exc:
+                    db.enqueue_email(
+                        kind="STATS_MONTHLY",
+                        label=f"Měsíční statistika {prev_m_key}",
+                        recipients=[owner_email],
+                        subject=subject,
+                        body_text=body_text,
+                        body_html=body_html,
+                        dedup_key=f"stats_monthly:{prev_m_key}",
+                        initial_error=str(exc),
+                        attempt_count=1,
+                    )
+                    db.set_setting("stats_last_monthly_sent", prev_m_key)
                     db.log_audit_event(
-                        "STATS_MONTHLY_EMAIL_ERROR",
+                        "STATS_MONTHLY_EMAIL_QUEUED",
                         {"period": prev_m_key, "error": str(exc)},
                     )
+                    result["monthly_queued"] = prev_m_key
             else:
                 db.set_setting("stats_last_monthly_sent", prev_m_key)
 
@@ -536,10 +549,23 @@ def send_scheduled_stats_emails(db: Database, today_str: str | None = None) -> d
                     )
                     result["yearly_sent"] = prev_y_key
                 except Exception as exc:
+                    db.enqueue_email(
+                        kind="STATS_YEARLY",
+                        label=f"Roční statistika {prev_y_key}",
+                        recipients=[owner_email],
+                        subject=subject,
+                        body_text=body_text,
+                        body_html=body_html,
+                        dedup_key=f"stats_yearly:{prev_y_key}",
+                        initial_error=str(exc),
+                        attempt_count=1,
+                    )
+                    db.set_setting("stats_last_yearly_sent", prev_y_key)
                     db.log_audit_event(
-                        "STATS_YEARLY_EMAIL_ERROR",
+                        "STATS_YEARLY_EMAIL_QUEUED",
                         {"period": prev_y_key, "error": str(exc)},
                     )
+                    result["yearly_queued"] = prev_y_key
             else:
                 db.set_setting("stats_last_yearly_sent", prev_y_key)
 

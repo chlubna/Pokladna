@@ -75,4 +75,9 @@ DEFAULT_SETTINGS = {
     "eet_last_renew_at": "",
     "eet_last_queue_alert_at": "",
     "eet_last_cert_alert_at": "",
+    "gdrive_last_status": "",
+    "gdrive_last_ok_at": "",
+    "gdrive_failed_since_utc": "",
+    "gdrive_last_error": "",
+    "gdrive_next_retry_at_utc": "",
 }

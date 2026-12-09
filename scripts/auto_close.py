@@ -9,7 +9,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pokladna.db import Database
-from pokladna.mailer import get_recipients, send_email_smtp
+from pokladna.mailer import get_recipients
+from pokladna.outbox import send_or_enqueue_email
 from pokladna.printer import format_report_text
 from pokladna.stats_report import send_scheduled_stats_emails
 
@@ -41,9 +42,20 @@ def main() -> int:
                 )
                 subject = f"{pub_settings.get('shop_name', 'Pokladna')} – Měsíční uzávěrka {period_lbl}"
                 try:
-                    sent_to = send_email_smtp(raw_settings, subject=subject, body_text=text)
-                    db.log_audit_event("MONTHLY_REPORT_EMAILED", {"report_no": rep_no, "recipients": sent_to}, ref_id=z["id"])
-                    print(f"Měsíční uzávěrka {rep_no} odeslána na: {', '.join(sent_to)}")
+                    res = send_or_enqueue_email(
+                        db,
+                        kind="Z_REPORT_AUTO",
+                        label=f"Měsíční uzávěrka {rep_no}",
+                        subject=subject,
+                        body_text=text,
+                        dedup_key=f"z_auto:{rep_no}",
+                    )
+                    if res["sent"]:
+                        db.log_audit_event("MONTHLY_REPORT_EMAILED", {"report_no": rep_no, "recipients": res["recipients"]}, ref_id=z["id"])
+                        print(f"Měsíční uzávěrka {rep_no} odeslána na: {', '.join(res['recipients'])}")
+                    else:
+                        db.log_audit_event("MONTHLY_REPORT_EMAIL_QUEUED", {"report_no": rep_no, "error": res.get("error")}, ref_id=z["id"])
+                        print(f"Měsíční uzávěrka {rep_no} zařazena do fronty (chyba: {res.get('error')})", file=sys.stderr)
                 except Exception as exc:
                     db.log_audit_event("MONTHLY_REPORT_EMAIL_ERROR", {"report_no": rep_no, "error": str(exc)}, ref_id=z["id"])
                     print(f"Chyba odeslání {rep_no}: {exc}", file=sys.stderr)

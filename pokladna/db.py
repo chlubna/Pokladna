@@ -174,6 +174,30 @@ CREATE TABLE IF NOT EXISTS audit_log (
     details_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS email_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    dedup_key TEXT,
+    recipients_json TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body_text TEXT NOT NULL,
+    body_html TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENT', 'CANCELLED')),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    created_at_utc TEXT NOT NULL,
+    next_retry_at_utc TEXT,
+    sent_at_utc TEXT,
+    last_error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_outbox_status_retry
+    ON email_outbox(status, next_retry_at_utc);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_email_outbox_dedup
+    ON email_outbox(dedup_key)
+    WHERE dedup_key IS NOT NULL AND status = 'PENDING';
+
 -- Triggery zaručující neměnnost vystavených dokladů, položek, uzávěrek a audit logu (EET 2.0)
 CREATE TRIGGER IF NOT EXISTS trg_receipts_no_update
 BEFORE UPDATE ON receipts
@@ -1839,6 +1863,164 @@ class Database:
                 "sent_count": int(row["sent_count"] or 0),
                 "oldest_unsent_utc": row["oldest_unsent_utc"],
             }
+
+    # ==================== E-MAIL OUTBOX FRONTA ====================
+
+    def enqueue_email(
+        self,
+        *,
+        kind: str,
+        label: str,
+        recipients: list[str],
+        subject: str,
+        body_text: str,
+        body_html: str | None = None,
+        dedup_key: str | None = None,
+        initial_error: str | None = None,
+        next_retry_at_utc: str | None = None,
+        attempt_count: int = 0,
+    ) -> dict[str, Any]:
+        utc_now, _, _ = now_timestamps()
+        clean_dedup = (dedup_key or "").strip() or None
+        clean_rcpt = [str(r).strip() for r in recipients if str(r).strip()]
+        with self.transaction() as conn:
+            if clean_dedup:
+                existing = conn.execute(
+                    "SELECT * FROM email_outbox WHERE dedup_key = ? AND status = 'PENDING' LIMIT 1",
+                    (clean_dedup,),
+                ).fetchone()
+                if existing:
+                    d = dict(existing)
+                    d["recipients"] = json.loads(d.pop("recipients_json"))
+                    return d
+            cur = conn.execute(
+                """
+                INSERT INTO email_outbox(
+                    kind, label, dedup_key, recipients_json, subject, body_text, body_html,
+                    status, attempt_count, created_at_utc, next_retry_at_utc, last_error
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)
+                """,
+                (
+                    kind,
+                    label,
+                    clean_dedup,
+                    json.dumps(clean_rcpt, ensure_ascii=False),
+                    subject,
+                    body_text,
+                    body_html,
+                    int(attempt_count),
+                    utc_now,
+                    next_retry_at_utc or utc_now,
+                    (initial_error or "")[:500] or None,
+                ),
+            )
+            row_id = int(cur.lastrowid)
+            self._log_audit(
+                conn,
+                "EMAIL_OUTBOX_ENQUEUED",
+                {"outbox_id": row_id, "kind": kind, "label": label, "recipients": clean_rcpt, "error": (initial_error or "")[:200]},
+                ref_id=row_id,
+            )
+            row = conn.execute("SELECT * FROM email_outbox WHERE id = ?", (row_id,)).fetchone()
+            d = dict(row)
+            d["recipients"] = json.loads(d.pop("recipients_json"))
+            return d
+
+    def get_due_outbox_emails(self, limit: int = 10) -> list[dict[str, Any]]:
+        utc_now, _, _ = now_timestamps()
+        with self.read() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM email_outbox
+                WHERE status = 'PENDING'
+                  AND (next_retry_at_utc IS NULL OR next_retry_at_utc <= ?)
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (utc_now, limit),
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["recipients"] = json.loads(d.pop("recipients_json"))
+                out.append(d)
+            return out
+
+    def list_pending_outbox_emails(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self.read() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, kind, label, recipients_json, subject, status,
+                       attempt_count, created_at_utc, next_retry_at_utc, last_error
+                FROM email_outbox
+                WHERE status = 'PENDING'
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["recipients"] = json.loads(d.pop("recipients_json"))
+                out.append(d)
+            return out
+
+    def mark_outbox_email_sent(self, outbox_id: int, attempt_count: int) -> None:
+        utc_now, _, _ = now_timestamps()
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE email_outbox
+                SET status = 'SENT',
+                    attempt_count = ?,
+                    sent_at_utc = ?,
+                    next_retry_at_utc = NULL,
+                    last_error = NULL
+                WHERE id = ?
+                """,
+                (int(attempt_count), utc_now, int(outbox_id)),
+            )
+            self._log_audit(conn, "EMAIL_OUTBOX_SENT", {"outbox_id": int(outbox_id), "attempts": int(attempt_count)}, ref_id=int(outbox_id))
+
+    def mark_outbox_email_retry(
+        self,
+        outbox_id: int,
+        attempt_count: int,
+        next_retry_at_utc: str,
+        last_error: str,
+    ) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE email_outbox
+                SET attempt_count = ?,
+                    next_retry_at_utc = ?,
+                    last_error = ?
+                WHERE id = ?
+                """,
+                (int(attempt_count), next_retry_at_utc, str(last_error)[:500], int(outbox_id)),
+            )
+
+    def force_retry_all_outbox(self) -> int:
+        utc_now, _, _ = now_timestamps()
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE email_outbox SET next_retry_at_utc = ? WHERE status = 'PENDING'",
+                (utc_now,),
+            )
+            return int(cur.rowcount or 0)
+
+    def cancel_outbox_email(self, outbox_id: int) -> bool:
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE email_outbox SET status = 'CANCELLED', next_retry_at_utc = NULL WHERE id = ? AND status = 'PENDING'",
+                (int(outbox_id),),
+            )
+            if cur.rowcount:
+                self._log_audit(conn, "EMAIL_OUTBOX_CANCELLED", {"outbox_id": int(outbox_id)}, ref_id=int(outbox_id))
+                return True
+            return False
 
     def compute_period_stats(self, date_from: str, date_to: str) -> dict[str, Any]:
         """Detailní manažerská statistika za období [date_from, date_to] (YYYY-MM-DD)."""
