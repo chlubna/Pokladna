@@ -541,7 +541,7 @@ function renderCart() {
       const isVoucher = item.category_id === VOUCHER_CATEGORY_ID;
       const catObj = state.categories.find((c) => c.id === item.category_id);
       const t = isVoucher
-        ? { badgeBg: "#ede9fe", badgeText: "#5b21b6", border: "#8b5cf6" }
+        ? { badgeBg: "#bfdbfe", badgeText: "#1e40af", border: "#2563eb" }
         : getCategoryTheme(catObj?.color);
       const displayName = (item.custom_name || "").trim() || item.category_name;
       const catNote = item.custom_name && item.custom_name !== item.category_name

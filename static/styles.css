@@ -672,17 +672,29 @@ html, body {
 }
 
 .num-voucher {
-  background: #f5f3ff;
-  border-color: #c4b5fd;
-  border-bottom-color: #8b5cf6;
-  color: #5b21b6;
-  font-size: 20px;
-  gap: 2px;
+  background: #eff6ff;
+  border: 2px solid var(--blue-600);
+  border-bottom: 4px solid var(--blue-700);
+  color: #1e3a8a;
+  padding: 8px 6px;
+  font-size: 19px;
+  gap: 5px;
 }
 
-.num-voucher .voucher-svg-icon {
-  width: 28px;
-  height: 28px;
+.num-voucher .cat-btn-name {
+  font-size: 19px;
+  font-weight: 900;
+  line-height: 1.15;
+}
+
+.voucher-vat-badge {
+  background: #bfdbfe;
+  color: var(--blue-800);
+  font-size: 13px;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 999px;
+  line-height: 1.2;
 }
 
 .num-clear {
@@ -1369,22 +1381,36 @@ html, body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 11px 14px;
-  border-radius: 13px;
-  border: 2px solid #c4b5fd;
-  border-bottom: 4px solid #8b5cf6;
-  background: #f5f3ff;
-  color: #5b21b6;
-  font-size: 15px;
+  padding: 11px 12px;
+  border-radius: var(--radius);
+  border: 2px solid var(--blue-600);
+  border-bottom: 4px solid var(--blue-700);
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 17px;
   font-weight: 900;
   cursor: pointer;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+}
+
+.voucher-apply-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.15;
 }
 
 .btn-voucher-apply.is-active {
-  background: #6d28d9;
-  border-color: #5b21b6;
-  border-bottom-color: #3b0764;
+  background: var(--blue-600);
+  border-color: var(--blue-700);
+  border-bottom-color: var(--blue-800);
+  color: #fff;
+}
+
+.btn-voucher-apply.is-active .voucher-vat-badge {
+  background: rgba(255, 255, 255, 0.22);
   color: #fff;
 }
 
@@ -1402,18 +1428,18 @@ html, body {
   margin-top: 4px;
   font-size: 12px;
   font-weight: 700;
-  color: #6d28d9;
+  color: var(--blue-700);
 }
 
 .modal-voucher-card {
   width: min(480px, 95vw);
   padding: 0;
   overflow: hidden;
-  border: 3px solid #7c3aed;
+  border: 3px solid var(--blue-600);
 }
 
 .modal-head-voucher {
-  background: #6d28d9;
+  background: var(--blue-700);
   color: #fff;
   padding: 14px 20px;
   margin-bottom: 0;
