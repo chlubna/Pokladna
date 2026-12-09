@@ -9,6 +9,7 @@
 - [x] **Skript pro čistý start** — připravený `scripts/reset_for_production.py` (se zálohou před smazáním).
 - [x] **Dárkové poukazy / vouchery (MPV)** — tlačítko *Poukaz* na číselníku (prodej mimo DPH), tlačítko *Uplatnit poukaz* v modálech Hotově/Kartou, úprava tisku, X/Z-uzávěrek, CSV i EET 2.0.
 - [x] **Fronta odchozích rozhraní & upozornění > 6 h** — SQLite fronta `email_outbox` + opakování Google Drive `rclone` záloh, hlášky na spořiči a červený odznak *Fronta* v liště při zpoždění nad 6 hodin.
+- [x] **Audit a provozní hardening před ostrým startem** — vyčlenění MPV poukazů mimo DPH a oprava přehledů/statistik bez dvojího započítání, zrušení ruční Z-uzávěrky v UI (jen X + automatické půlnoční Z), příprava DB na Ingenico (`payment_attempts`, karetní sloupce) a QR platby (`bank_transfer`, `order_id`), meziprocesové zámky `fcntl.flock`, `.p12` cache + záloha na Google Drive, komprimované `.db.gz` zálohy s `PRAGMA quick_check`, mutex + 3s timeout na Epson (`/dev/epson-tm-t88v`), hybridní offline svátky (`namedays.py`), půlnoční obnova `state.today`, whitelist `printer_device`, PIN rate-limit a `pytest` před restartem v `deploy.ps1`.
 
 ## Zbývá až před ostrým startem v obchodě
 - [ ] Spustit `scripts/reset_for_production.py --yes-wipe-test-data` (při zastavené `pokladna.service`).

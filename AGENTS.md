@@ -26,7 +26,7 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
   - `/opt/pokladna/app` — zdrojový kód (verzovaný v Gitu, větev `main`)
   - `/opt/pokladna/venv` — Python 3.13 virtuální prostředí (`fastapi`, `uvicorn`, `pytest`, `httpx`)
   - `/opt/pokladna/data/pokladna.db` — ostrá SQLite databáze (`WAL` režim, `synchronous=FULL`, `foreign_keys=ON`)
-  - `/opt/pokladna/backups` — denní online zálohy DB (`pokladna_YYYY-MM-DD_HH-MM-SS.db`, retence 90 dní)
+  - `/opt/pokladna/backups` — denní online komprimované zálohy DB (`pokladna_YYYY-MM-DD_HH-MM-SS.db.gz`, kontrola `PRAGMA quick_check`, retence 90 dní)
   - `/opt/pokladna/config` a `/opt/pokladna/logs`
 - **Lokální zrcadlo na Windows PC (workspace):**
   - `C:\Users\chlub\.gemini\antigravity\scratch\pokladna`
@@ -64,29 +64,30 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
    - **Dvojitá ochrana proti dvojkliku:** Okamžité zamčení a zavření modálu v JS + unikátní `client_request_id` na každém košíku s unikátním indexem v SQLite (duplicitní doklad nemůže vzniknout ani při opakování síťového požadavku).
 5. **Účetnictví, DPH, neměnnost dokladů (EET 2.0 ready) a storno přes přelom měsíce:**
    - Ceny jsou zadávané s DPH v celých Kč; interně se počítá v celých haléřích (`Decimal`, `ROUND_HALF_UP`, výpočet DPH shora dle § 37 zákona o DPH).
-   - Tabulky `receipts`, `receipt_items`, `receipt_vat_summary`, `z_reports` a `audit_log` jsou chráněné SQLite triggery (`BEFORE UPDATE` / `BEFORE DELETE` → `ABORT`). Připravena tabulka `eet_submissions` + SHA-256 otisk dokladu.
+   - **Dárkové poukazy (MPV, `category_id=5`):** Prodej poukazu je zcela mimo předmět DPH (nevstupuje do `receipt_vat_summary` ani do `Základu DPH`). V přehledech, X/Z-uzávěrkách i HTML statistikách majitelce je oddělena *Tržba za zboží (s DPH)* od *Bilance poukazů (prodáno / uplatněno)* a *Přijatých plateb (hotovost / karta)* bez dvojího započítání.
+   - Tabulky `receipts`, `receipt_items`, `receipt_vat_summary`, `z_reports` a `audit_log` jsou chráněné SQLite triggery (`BEFORE UPDATE` / `BEFORE DELETE` → `ABORT`). Připravena tabulka `eet_submissions`, tabulka `payment_attempts` (pro budoucí Ingenico IFSF), volitelné karetní sloupce + `order_id` a platební metoda `bank_transfer` (pro budoucí QR platby online objednávek) + SHA-256 otisk dokladu.
    - Číslování dokladů **`RRRRMM-000001`** (souvislá roční řada s viditelným měsícem; denní Z-uzávěrky `Z-RRRRMM-0001`, měsíční `ZM-RRRR-MM`).
    - **Storno (i přes přelom měsíce):** Původní doklad ani stará Z-uzávěrka se nikdy nemaže ani nepřepisuje. Storno vytvoří záporný opravný doklad v aktuálním dni s přímým odkazem (`Storno k dokladu` + `Datum původního` přímo na tištěné účtence, vzájemný proklik v náhledu v UI a sloupec `Datum původního dokladu` v CSV exportu pro účetní). Nelze stornovat 2× (unikátní parciální index).
 6. **Automatické půlnoční a měsíční uzávěrky + e-mail účetní:**
-   - Každou noc v `00:05` se automaticky uzavře uplynulý den (dny s 0 doklady se přeskakují) a po skončení posledního dne měsíce se vystaví měsíční uzávěrka `ZM-RRRR-MM` (o půlnoci bez tisku na papír).
+   - Z-uzávěrky probíhají **výhradně automaticky** každou noc v `00:05` (uzavře uplynulý den, dny s 0 doklady přeskakuje; po skončení měsíce vystaví měsíční uzávěrku `ZM-RRRR-MM` bez tisku na papír). Ruční tlačítko Z-uzávěrky bylo z UI odstraněno; obsluha má k dispozici průběžné **X-přehledy** (*Dnes (X) / Tento měsíc / Vlastní období*) s náhledem i tiskem.
    - V záložce *Uzávěrky* je historie Z-uzávěrek nefiltrovaná podle horního data a má vlastní přepínač **`Vše / Denní / Měsíční`**. Náhled X-přehledu má přímo v modálu tlačítko **Vytisknout**.
    - **Automatický e-mail:** Měsíční uzávěrka se (záměrně bez CSV přílohy – stačí souhrnný text uzávěrky) automaticky odešle přes SMTP (`smtp.gmail.com:465` s 16místným Google Heslem aplikace — ověřeno a funkční) na 2 adresy nastavené v *Nastavení* (`petamachkova@gmail.com`, `chlubna@gmail.com`). Detailní měsíční/roční HTML statistiky chodí jen na `report_email_1` (majitelka).
-7. **PIN zabezpečení, spořič со svátky a nouzový mobilní režim:**
-   - **PIN** (výchozí `1234`, PBKDF2-SHA256): V Nastavení volitelné přepínače pro *Vstup do pokladny (nová relace přes `sessionStorage` + tlačítko Zamknout)*, *Storno*, *Nastavení* a *Z-uzávěrku*.
-   - **Spořič obrazovky:** Černé pozadí, velké zelené hodiny (`#34b86a`), české datum a **Dnes / Zítra má svátek** (`/api/namedays` — vestavěný 100% offline český kalendář jmenin a svátků + max. 1× denně tichý pokus o obnovu přes `svatkyapi.cz`). Spouští se po nečinnosti (nastavitelné v *Nastavení*, výchozí 5 min) nebo klepnutím na hodiny v liště; odemyká se lehkým potažením prstu (`touch-action: none` + `touchmove` 16 px) nebo dvojklikem s ochranou proti propadlému kliku na číselník.
+7. **PIN zabezpečení, spořič se svátky a nouzový mobilní režim:**
+   - **PIN** (výchozí `1234`, PBKDF2-SHA256, rate-limit 5 chybných pokusů → 30 s pauza / HTTP `429`): V Nastavení volitelné přepínače pro *Vstup do pokladny (nová relace přes `sessionStorage` + tlačítko Zamknout)*, *Storno* a *Nastavení*. Cesta tiskárny v Nastavení má whitelist (`/dev/epson-tm-t88v` nebo `/dev/usb/lpX`).
+   - **Spořič obrazovky a běh kiosku přes půlnoc:** Černé pozadí, velké zelené hodiny (`#34b86a`), české datum a **Dnes / Zítra má svátek** (`/api/namedays` v `pokladna/namedays.py` — vestavěný 100% offline český kalendář 366 dnů + pohyblivé Velikonoce + max. 1× denně tichý pokus o obnovu přes `svatkyapi.cz` s logováním). Hodiny v `app.js` o půlnoci automaticky aktualizují `state.today` i svátky. Spořič se spouští po nečinnosti (výchozí 5 min) nebo klepnutím na hodiny v liště; odemyká se potažením prstu (`touch-action: none` + `touchmove` 16 px) nebo dvojklikem s ochranou proti propadlému kliku.
    - **Nouzový mobilní režim:** Automaticky se aktivuje na mobilu na výšku (`body.mobile-ui` se spodní lištou košíku a vysouvacím šuplíkem účtenky) i na šířku (`body.mobile-landscape` při výšce `< 520 px`), případně ručně dvojklikem na `🌸 KVĚTINÁŘSTVÍ` v záhlaví (`localStorage` konkrétního zařízení). Na Redmi Pad SE nemění ani pixel.
 8. **EET 2.0 (SOAP v4.1, offline fronta, automatická obnova certifikátu):**
    - Implementováno v `pokladna/eet/` (`client.py`, `cert_manager.py`, `service.py`) podle oficiálních specifikací `EETXMLSchema.xsd` v4.1 a `caeetapi_jwt.yml` (zákon č. 180/2026 Sb., ostrý start 1. 1. 2027).
-   - **Asynchronní odesílání + offline fronta:** EET 2.0 nevyžaduje tisk kódů na účtenku, takže prodej i storno jsou okamžité bez čekání; background worker odesílá frontu `eet_submissions` na pozadí s exponenciálním backoffem (`10 s → 30 s → 2 min → 5 min → 15 min`, při opakování `prvni_zaslani="false"`).
-   - **Automatická obnova certifikátu (platnost 366 dnů):** Přes `CAEET API JWT` (`RS256`, header `x5t#S256`) 21 dnů před expirací (ověřeno živě proti ostré produkční CA `https://ca.caeet.gov.cz/api`).
+   - **Asynchronní odesílání + offline fronta + meziprocesový zámek:** EET 2.0 nevyžaduje tisk kódů na účtenku, takže prodej i storno jsou okamžité bez čekání; background worker odesílá frontu `eet_submissions` na pozadí přes sdílený `httpx.Client` s exponenciálním backoffem (`10 s → 30 s → 2 min → 5 min → 15 min`, při opakování `prvni_zaslani="false"`). Souběh mezi `pokladna.service` a `pokladna-eet-renew.service` (i u `rclone`) chrání `fcntl.flock` (`pokladna/locks.py`), `.p12` certifikát je cachován v paměti a chyby workeru se logují do `journalctl`.
+   - **Automatická obnova certifikátu (platnost 366 dnů):** Přes `CAEET API JWT` (`RS256`, header `x5t#S256`) 21 dnů před expirací (ověřeno živě proti ostré produkční CA `https://ca.caeet.gov.cz/api`). Šifrované `.p12` soubory se zálohují i off-site do `gdrive:Pokladna-Backups/eet/`.
    - **Notifikace:** Na spořiči nad hodinami drobným písmem červeně + modře (certifikát ≤ 30 dnů před expirací / selhání obnovy; neodeslaná fronta > 6 h s odpočtem do 48 h). E-maily při selhání obnovy nebo frontě > 24 h chodí jen na `report_email_1` + napevno `chlubna@gmail.com` (nikdy na `report_email_2` účetní).
-   - **Aktuální stav:** Na `POKLADNA` je nahraný ostrý certifikát `/opt/pokladna/config/eet/1063638471048.p12` (EIČ `CZ7555063439`, ID jednotky `551803`, platnost do `2027-12-09`), prostředí `production`, odesílání zatím vypnuté (`eet_enabled=0`) do spuštění ostré brány `trzbyeet.gov.cz` k 1. 1. 2027. Cache-busting v `static/index.html` je `?v=24`.
+   - **Aktuální stav:** Na `POKLADNA` je nahraný ostrý certifikát `/opt/pokladna/config/eet/1063638471048.p12` (EIČ `CZ7555063439`, ID jednotky `551803`, platnost do `2027-12-09`), prostředí `production`, odesílání zatím vypnuté (`eet_enabled=0`) do spuštění ostré brány `trzbyeet.gov.cz` k 1. 1. 2027.
 
 ---
 
 ## 4. Pravidla pro úpravy a nasazování (pro AI agenta)
 
-1. Změny zapisuj nejprve do lokálního workspace `C:\Users\chlub\.gemini\antigravity\scratch\pokladna` a poté nasazuj jedním příkazem přes `.\scripts\deploy.ps1 -CommitMessage "..."` (přenese soubory přes `tar` + `ssh` do `/opt/pokladna/app`, restartuje `pokladna.service`, spustí `pytest` a udělá `git commit` + `push` na Debianu).
+1. Změny zapisuj nejprve do lokálního workspace `C:\Users\chlub\.gemini\antigravity\scratch\pokladna` a poté nasazuj jedním příkazem přes `powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -CommitMessage "..."` (přenese soubory včetně `docs/` a `static/fonts/` přes `tar` + `ssh` do `/opt/pokladna/app`, **nejprve** spustí `pytest`, teprve po úspěchu restartuje `pokladna.service` a udělá `git commit` + `push` na Debianu).
 2. Cache-busting pro `static/styles.css` a `static/app.js` je **automatický** (podle `mtime` v `pokladna/main.py` + `Cache-Control: no-cache` na `index.html`), takže není nutné ručně zvedat `?v=XX`.
 3. Provozní příkazy (logy `journalctl`, diagnostika Epsonu, EET fronty, zálohy/obnovy DB) jsou uložené v projektovém skillu `.agents/skills/pokladna-ops/SKILL.md`.
 4. Ve Windows PowerShellu 5.1 nepoužívej lokálně `&&` (použij `;`) a u složitějších příkazů s uvozovkami posílej skript přes standardní vstup (`'...' | ssh -o BatchMode=yes pokladna@100.95.234.63 "python3 -"`).
@@ -96,11 +97,12 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 ## 5. Stav dokončení a zbývající kroky před ostrým startem v obchodě
 
 **Hotovo:**
-- Periferie: Epson TM-T88V (`deploy/99-epson-tm-t88v.rules`, `epson_usb`, `CP852`) + zásuvka Virtuos C410.
-- EET 2.0: SOAP v4.1, offline fronta, ostrý certifikát + CAEET JWT obnova, `pokladna-eet-renew.timer`.
-- Off-site zálohy kódu: soukromý GitHub repozitář `git@github.com:chlubna/Pokladna.git` (včetně `AGENTS.md`, `.agents/skills/pokladna-ops/SKILL.md`, `deploy/nosleep.conf`, `deploy/apt-packages.txt`, systemd jednotek a `udev` pravidla).
-- Off-site zálohy DB: `rclone` (`gdrive:Pokladna-Backups/`, omezený scope `drive.file`, retence 90 dní) napojený do `scripts/backup_db.py` a `pokladna-backup.service`.
-- Automatizace: `scripts/deploy.ps1`, automatický cache-busting (`mtime`), firewall `ufw` (Tailscale + LAN SSH/HTTP 80 + Avahi mDNS 5353/udp).
+- Periferie: Epson TM-T88V (`deploy/99-epson-tm-t88v.rules`, `/dev/epson-tm-t88v`, `epson_usb`, `CP852`, `threading.Lock` + 3s non-blocking timeout) + zásuvka Virtuos C410.
+- EET 2.0: SOAP v4.1, offline fronta, `fcntl.flock` proti souběhu procesů, in-memory cache `.p12`, ostrý certifikát + CAEET JWT obnova, `pokladna-eet-renew.timer`.
+- Účetnictví & příprava DB: MPV dárkové poukazy mimo DPH (oddělené od základu DPH a bez dvojího započítání v přehledech/statistikách), pouze automatické Z-uzávěrky, DB připravena na Ingenico IFSF (`payment_attempts`, karetní sloupce v `receipts`) i QR platby (`bank_transfer`, `order_id`).
+- Off-site zálohy kódu: soukromý GitHub repozitář `git@github.com:chlubna/Pokladna.git` (včetně `AGENTS.md`, `docs/`, `static/fonts/InterVariable.ttf`, `.agents/skills/pokladna-ops/SKILL.md`, `deploy/nosleep.conf`, `deploy/apt-packages.txt`, systemd jednotek a `udev` pravidla).
+- Off-site zálohy DB a certifikátů: komprimované `.db.gz` s `PRAGMA quick_check` + `rclone` (`gdrive:Pokladna-Backups/` + `gdrive:Pokladna-Backups/eet/`, scope `drive.file`, retence DB 90 dní) napojený do `scripts/backup_db.py` a `pokladna-backup.service`.
+- Bezpečnost & Kiosk: whitelist `printer_device`, validace `eet_id_jednotky`, PIN rate-limit (5 pokusů / 30 s), půlnoční aktualizace `state.today`, hybridní offline svátky (`pokladna/namedays.py`), firewall `ufw` (Tailscale + LAN SSH/HTTP 80 + Avahi mDNS 5353/udp).
 
 **Zbývá až těsně před ostrým provozem v květinářství:**
 1. Spustit čistý start databáze (vymazání zkušebních dokladů se zachováním všech nastavení, 4 kategorií, PINu, SMTP a EET certifikátu):

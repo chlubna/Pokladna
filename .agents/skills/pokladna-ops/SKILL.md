@@ -12,11 +12,11 @@ Server: `pokladna@100.95.234.63` (Tailscale) / `pokladna.local` (LAN), aplikace 
 Používej připravený skript `scripts/deploy.ps1` z kořene workspace (vyžaduje síť / `BypassSandbox: true`):
 
 ```powershell
-# Nasazení + restart + pytest + git commit (+ push, pokud existuje origin)
-.\scripts\deploy.ps1 -CommitMessage "Popis zmeny"
+# Nasazení + pytest před restartem + restart + git commit + push
+powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -CommitMessage "Popis zmeny"
 
 # Pouze dokumentace bez restartu a testů
-.\scripts\deploy.ps1 -CommitMessage "Update docs" -NoRestart -SkipTests
+powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -CommitMessage "Update docs" -NoRestart -SkipTests
 ```
 
 Cache-busting (`styles.css` a `app.js`) probíhá automaticky podle `mtime` v `pokladna/main.py` — není třeba ručně měnit `?v=XX` v `static/index.html`.
@@ -66,14 +66,14 @@ sudo systemctl start pokladna-eet-renew.service
 sudo systemctl start pokladna-backup.service
 journalctl -u pokladna-backup.service -n 20 --no-pager
 
-# Výpis lokálních záloh a záloh na Google Drive
+# Výpis lokálních záloh (.db.gz) a záloh na Google Drive (DB + šifrované EET .p12)
 ls -lh /opt/pokladna/backups/
 rclone ls gdrive:Pokladna-Backups/
 
 # Bezpečná obnova databáze ze zálohy (vždy nejdřív zastavit službu!)
 sudo systemctl stop pokladna.service
 cp /opt/pokladna/data/pokladna.db /opt/pokladna/data/pokladna.db.before-restore
-cp /opt/pokladna/backups/pokladna_YYYY-MM-DD_HH-MM-SS.db /opt/pokladna/data/pokladna.db
+gunzip -c /opt/pokladna/backups/pokladna_YYYY-MM-DD_HH-MM-SS.db.gz > /opt/pokladna/data/pokladna.db
 rm -f /opt/pokladna/data/pokladna.db-wal /opt/pokladna/data/pokladna.db-shm
 sudo systemctl start pokladna.service
 ```
