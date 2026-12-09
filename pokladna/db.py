@@ -394,6 +394,7 @@ class Database:
         ]
         cols_csv = ", ".join(cols_list)
         conn.execute("PRAGMA foreign_keys = OFF;")
+        conn.execute("PRAGMA legacy_alter_table = ON;")
         try:
             conn.execute("BEGIN IMMEDIATE;")
             conn.execute("DROP TRIGGER IF EXISTS trg_receipts_no_update;")
@@ -469,6 +470,38 @@ class Database:
                 conn.execute("ROLLBACK;")
             raise
         finally:
+            conn.execute("PRAGMA legacy_alter_table = OFF;")
+            conn.execute("PRAGMA foreign_keys = ON;")
+
+    def _repair_legacy_receipts_fk(self, conn: sqlite3.Connection) -> None:
+        """Opraví cizí klíče, které SQLite při dřívější migraci bez legacy_alter_table přepsal na receipts_legacy_migr."""
+        broken = conn.execute(
+            "SELECT name FROM sqlite_master WHERE sql LIKE '%receipts_legacy_migr%'"
+        ).fetchall()
+        if not broken:
+            return
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        conn.execute("PRAGMA writable_schema = ON;")
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                UPDATE sqlite_master
+                SET sql = replace(
+                    replace(sql, 'REFERENCES "receipts_legacy_migr"', 'REFERENCES receipts'),
+                    'REFERENCES receipts_legacy_migr',
+                    'REFERENCES receipts'
+                )
+                WHERE sql LIKE '%receipts_legacy_migr%';
+                """
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.execute("PRAGMA writable_schema = RESET;")
             conn.execute("PRAGMA foreign_keys = ON;")
 
     def init_db(self) -> None:
@@ -502,6 +535,7 @@ class Database:
             ).fetchone()
             if tbl_row and "bank_transfer" not in (tbl_row["sql"] or ""):
                 self._migrate_receipts_check_constraint(conn)
+            self._repair_legacy_receipts_fk(conn)
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_client_req "
                 "ON receipts(client_request_id) WHERE client_request_id IS NOT NULL;"

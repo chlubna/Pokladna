@@ -660,3 +660,57 @@ def test_z_report_uses_original_created_at_timestamp():
     assert "01.11.2026 00:05:12" in text
     assert "Vystaveno:" in text
 
+
+def test_receipts_migration_and_legacy_fk_repair(tmp_path: Path):
+    import sqlite3
+
+    db_file = tmp_path / "pokladna_migr.db"
+    db = Database(db_path=db_file, backup_dir=tmp_path / "backups")
+    # Vytvoř 1 doklad, pak nasimuluj poškozený FK z migrace bez legacy_alter_table
+    app = create_app(db=db, start_eet_worker=False)
+    tc = TestClient(app)
+    r0 = tc.post(
+        "/api/receipts",
+        json={"items": [{"category_id": 1, "quantity": 1, "unit_price_kc": 100}], "payment_method": "cash"},
+    )
+    assert r0.status_code == 200
+
+    # Rozbij FK v sqlite_master stejně jako SQLite při přejmenování na receipts_legacy_migr
+    raw = sqlite3.connect(db_file)
+    raw.execute("PRAGMA writable_schema = ON;")
+    raw.execute(
+        """
+        UPDATE sqlite_master
+        SET sql = replace(sql, 'REFERENCES receipts(id)', 'REFERENCES "receipts_legacy_migr"(id)')
+        WHERE type = 'table' AND name IN ('receipt_items', 'receipt_vat_summary', 'eet_submissions', 'payment_attempts');
+        """
+    )
+    raw.commit()
+    raw.execute("PRAGMA writable_schema = RESET;")
+    raw.close()
+
+    # Opětovná inicializace DB musí FK automaticky opravit
+    db2 = Database(db_path=db_file, backup_dir=tmp_path / "backups")
+    with db2.read() as conn:
+        broken = conn.execute("SELECT name FROM sqlite_master WHERE sql LIKE '%receipts_legacy_migr%'").fetchall()
+        assert broken == []
+        fk_err = conn.execute("PRAGMA foreign_key_check;").fetchall()
+        assert fk_err == []
+
+    # Prodej s uplatněním poukazu musí projít bez chyby 500
+    app2 = create_app(db=db2, start_eet_worker=False)
+    tc2 = TestClient(app2)
+    r1 = tc2.post(
+        "/api/receipts",
+        json={
+            "items": [{"category_id": 1, "quantity": 1, "unit_price_kc": 300}],
+            "payment_method": "cash",
+            "voucher_redeemed_kc": 200,
+            "cash_tendered_kc": 100,
+        },
+    )
+    assert r1.status_code == 200, r1.text
+    assert r1.json()["voucher_redeemed_halere"] == 20000
+    assert r1.json()["cash_paid_halere"] == 10000
+
+
