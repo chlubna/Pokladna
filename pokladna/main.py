@@ -5,10 +5,10 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import re
 import threading
 import time
-import urllib.request
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -24,6 +24,7 @@ from .config import APP_DIR, LOCAL_TZ
 from .db import Database
 from .eet.service import EetService
 from .mailer import build_receipts_csv_bytes, get_recipients, send_email_smtp
+from .namedays import NamedayProvider
 from .outbox import OutboxService, _next_retry_iso
 from .stats_report import send_preview_stats_email
 from .printer import (
@@ -33,6 +34,8 @@ from .printer import (
     format_report_text,
     format_test_receipt,
 )
+
+logger = logging.getLogger("pokladna.main")
 
 
 class ReceiptItemIn(BaseModel):
@@ -46,7 +49,7 @@ class ReceiptItemIn(BaseModel):
 
 class CreateReceiptIn(BaseModel):
     items: list[ReceiptItemIn] = Field(..., min_length=1)
-    payment_method: Literal["cash", "card"]
+    payment_method: Literal["cash", "card", "bank_transfer"]
     cart_discount_type: Literal["none", "percent", "amount"] = "none"
     cart_discount_value: int = Field(0, ge=0)
     cash_tendered_kc: int | None = Field(None, ge=0)
@@ -139,22 +142,22 @@ def create_app(
             try:
                 eet_svc.process_queue_once(limit=20)
             except Exception:
-                pass
+                logger.exception("Chyba při zpracování EET fronty ve workeru")
             try:
                 outbox_svc.process_email_queue_once(limit=10)
             except Exception:
-                pass
+                logger.exception("Chyba při zpracování e-mailové fronty ve workeru")
             now_mono = time.monotonic()
             if now_mono - last_maint >= 300.0:
                 last_maint = now_mono
                 try:
                     eet_svc.check_alerts_and_maintenance()
                 except Exception:
-                    pass
+                    logger.exception("Chyba při údržbě EET / certifikátu ve workeru")
                 try:
                     outbox_svc.retry_gdrive_if_due(force=False)
                 except Exception:
-                    pass
+                    logger.exception("Chyba při opakování Google Drive zálohy ve workeru")
             worker_wake.wait(timeout=5.0)
             worker_wake.clear()
 
@@ -177,11 +180,37 @@ def create_app(
     if static_dir.exists():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
+    pin_lock = threading.Lock()
+    pin_fail_state: dict[str, Any] = {"fails": 0, "locked_until": 0.0}
+    PIN_MAX_FAILS = 5
+    PIN_LOCK_SECONDS = 30.0
+
+    def check_and_verify_pin(pin: str | None) -> bool:
+        now_m = time.monotonic()
+        with pin_lock:
+            if now_m < pin_fail_state["locked_until"]:
+                rem = max(1, int(pin_fail_state["locked_until"] - now_m))
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Příliš mnoho chybných pokusů o PIN. Zkuste to za {rem} s.",
+                )
+        if not pin or not database.verify_pin(pin):
+            with pin_lock:
+                pin_fail_state["fails"] += 1
+                if pin_fail_state["fails"] >= PIN_MAX_FAILS:
+                    pin_fail_state["locked_until"] = time.monotonic() + PIN_LOCK_SECONDS
+                    pin_fail_state["fails"] = 0
+            return False
+        with pin_lock:
+            pin_fail_state["fails"] = 0
+            pin_fail_state["locked_until"] = 0.0
+        return True
+
     def require_pin(action_flag: str, pin_header: str | None) -> None:
         settings = database.get_public_settings()
         if not settings.get(action_flag, True):
             return
-        if not pin_header or not database.verify_pin(pin_header):
+        if not check_and_verify_pin(pin_header):
             raise HTTPException(status_code=403, detail="Neplatný nebo chybějící PIN.")
 
     def _asset_version(filename: str) -> str:
@@ -204,38 +233,11 @@ def create_app(
     def manifest() -> FileResponse:
         return FileResponse(str(static_dir / "manifest.json"), media_type="application/manifest+json")
 
-    nameday_cache: dict[str, Any] = {"date": None, "data": None}
-
-    def _fetch_svatek(date_iso: str) -> str:
-        url = f"https://svatkyapi.cz/api/day/{date_iso}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Pokladna/1.0"})
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        name = str(payload.get("name") or "").strip()
-        holiday = str(payload.get("holidayName") or "").strip()
-        if holiday and name and holiday.lower() != name.lower():
-            return f"{name} ({holiday})"
-        return name or holiday
+    nameday_provider = NamedayProvider(allow_online=True)
 
     @app.get("/api/namedays")
     def get_namedays() -> dict[str, Any]:
-        now_local = datetime.now(LOCAL_TZ)
-        today_iso = now_local.strftime("%Y-%m-%d")
-        tomorrow_iso = (now_local + timedelta(days=1)).strftime("%Y-%m-%d")
-        if nameday_cache["date"] == today_iso and nameday_cache["data"]:
-            return nameday_cache["data"]
-        try:
-            data = {
-                "date": today_iso,
-                "today": _fetch_svatek(today_iso),
-                "tomorrow": _fetch_svatek(tomorrow_iso),
-            }
-            if data["today"] or data["tomorrow"]:
-                nameday_cache["date"] = today_iso
-                nameday_cache["data"] = data
-            return data
-        except Exception:
-            return {"date": today_iso, "today": "", "tomorrow": ""}
+        return nameday_provider.get_for_datetime(datetime.now(LOCAL_TZ))
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -261,7 +263,7 @@ def create_app(
 
     @app.post("/api/pin/verify")
     def verify_pin(body: PinVerifyIn) -> dict[str, bool]:
-        if not database.verify_pin(body.pin):
+        if not check_and_verify_pin(body.pin):
             raise HTTPException(status_code=403, detail="Neplatný PIN.")
         return {"ok": True}
 
@@ -724,7 +726,7 @@ def create_app(
 
     @app.put("/api/settings/pin")
     def update_pin(body: PinUpdateIn) -> dict[str, bool]:
-        if not database.verify_pin(body.current_pin):
+        if not check_and_verify_pin(body.current_pin):
             raise HTTPException(status_code=403, detail="Současný PIN není správný.")
         try:
             database.update_pin(body.new_pin)

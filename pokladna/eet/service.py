@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,7 @@ import httpx
 
 from ..config import EET_ALERT_EMAIL_FIXED, EET_DIR
 from ..db import Database, now_timestamps
+from ..locks import try_file_lock
 from ..mailer import send_email_smtp
 from .cert_manager import CaeetRenewalClient, LoadedCertificate, load_p12, load_p12_file, save_p12_secure
 from .client import EetClient, EetResponse
@@ -58,6 +60,8 @@ class EetService:
         self._http_client = http_client
         self._queue_lock = threading.Lock()
         self._renew_lock = threading.Lock()
+        self._cert_cache_lock = threading.Lock()
+        self._cert_cache: tuple[tuple[str, int, int, str], LoadedCertificate] | None = None
 
     def load_active_cert(self, settings: dict[str, str] | None = None) -> LoadedCertificate:
         s = settings or self.db.get_all_settings()
@@ -65,7 +69,19 @@ class EetService:
         cert_pwd = s.get("eet_cert_password") or ""
         if not cert_path:
             raise FileNotFoundError("Není nastaven soubor pokladního certifikátu (.p12).")
-        return load_p12_file(cert_path, cert_pwd)
+        p = Path(cert_path)
+        if not p.exists():
+            raise FileNotFoundError(f"Soubor certifikátu neexistuje: {p}")
+        st = p.stat()
+        pwd_hash = hashlib.sha256(cert_pwd.encode("utf-8")).hexdigest()
+        cache_key = (str(p.resolve()), st.st_mtime_ns, st.st_size, pwd_hash)
+        with self._cert_cache_lock:
+            if self._cert_cache is not None and self._cert_cache[0] == cache_key:
+                return self._cert_cache[1]
+        loaded = load_p12_file(p, cert_pwd)
+        with self._cert_cache_lock:
+            self._cert_cache = (cache_key, loaded)
+        return loaded
 
     def _effective_eic(self, settings: dict[str, str], cert: LoadedCertificate) -> str:
         raw = (settings.get("eet_eic") or "").strip().upper()
@@ -138,46 +154,60 @@ class EetService:
         return nxt.isoformat(timespec="seconds")
 
     def process_queue_once(self, limit: int = 20) -> dict[str, Any]:
-        """Odešle všechny splatné položky z fronty eet_submissions (bezpečně pod zámkem)."""
+        """Odešle všechny splatné položky z fronty eet_submissions (pod vláknovým i meziprocesovým zámkem)."""
         if not self._queue_lock.acquire(blocking=False):
             return {"processed": 0, "sent": 0, "retried": 0, "errors": 0, "skipped_busy": True}
         try:
-            s = self.db.get_all_settings()
-            if s.get("eet_enabled", "0") != "1":
-                return {"processed": 0, "sent": 0, "retried": 0, "errors": 0, "disabled": True}
+            with try_file_lock(self.db.db_path.parent / ".eet_queue.lock") as got_flock:
+                if not got_flock:
+                    return {"processed": 0, "sent": 0, "retried": 0, "errors": 0, "skipped_busy": True}
+                return self._process_queue_locked(limit=limit)
+        finally:
+            self._queue_lock.release()
 
-            due = self.db.get_due_eet_submissions(limit=limit)
-            if not due:
-                return {"processed": 0, "sent": 0, "retried": 0, "errors": 0}
+    def _process_queue_locked(self, limit: int = 20) -> dict[str, Any]:
+        s = self.db.get_all_settings()
+        if s.get("eet_enabled", "0") != "1":
+            return {"processed": 0, "sent": 0, "retried": 0, "errors": 0, "disabled": True}
 
-            env = s.get("eet_env", "playground") or "playground"
-            id_jednotky = int(s.get("eet_id_jednotky") or "11")
-            id_pokl = s.get("eet_id_pokl") or "POKLADNA-1"
+        due = self.db.get_due_eet_submissions(limit=limit)
+        if not due:
+            return {"processed": 0, "sent": 0, "retried": 0, "errors": 0}
 
-            try:
-                cert = self.load_active_cert(s)
-            except Exception as exc:
-                err_msg = f"Chyba načtení EET certifikátu: {exc}"
-                for item in due:
-                    attempts = int(item["attempt_count"]) + 1
-                    self.db.update_eet_submission(
-                        int(item["submission_id"]),
-                        status="PENDING",
-                        env=env,
-                        attempt_count=attempts,
-                        next_retry_at_utc=self._next_retry_iso(attempts),
-                        last_error=err_msg,
-                    )
-                return {"processed": len(due), "sent": 0, "retried": len(due), "errors": 0, "cert_error": err_msg}
+        env = s.get("eet_env", "playground") or "playground"
+        raw_id_jed = str(s.get("eet_id_jednotky") or "11").strip()
+        id_jednotky = int(raw_id_jed) if raw_id_jed.isdigit() else 11
+        id_pokl = s.get("eet_id_pokl") or "POKLADNA-1"
 
-            eic = self._effective_eic(s, cert)
-            client = EetClient(env=env, timeout_sec=8.0)
-
-            sent = 0
-            retried = 0
-            errors = 0
-
+        try:
+            cert = self.load_active_cert(s)
+        except Exception as exc:
+            err_msg = f"Chyba načtení EET certifikátu: {exc}"
             for item in due:
+                attempts = int(item["attempt_count"]) + 1
+                self.db.update_eet_submission(
+                    int(item["submission_id"]),
+                    status="PENDING",
+                    env=env,
+                    attempt_count=attempts,
+                    next_retry_at_utc=self._next_retry_iso(attempts),
+                    last_error=err_msg,
+                )
+            return {"processed": len(due), "sent": 0, "retried": len(due), "errors": 0, "cert_error": err_msg}
+
+        eic = self._effective_eic(s, cert)
+        client = EetClient(env=env, timeout_sec=8.0)
+
+        sent = 0
+        retried = 0
+        errors = 0
+        processed = 0
+
+        own_http = self._http_client is None
+        batch_http = self._http_client or httpx.Client(timeout=8.0, verify=True, http2=False)
+        try:
+            for item in due:
+                processed += 1
                 sub_id = int(item["submission_id"])
                 prev_attempts = int(item["attempt_count"])
                 new_attempts = prev_attempts + 1
@@ -201,7 +231,7 @@ class EetService:
                     celk_trzba_halere=eet_amount_h,
                     prvni_zaslani=prvni_zaslani,
                     overeni=False,
-                    http_client=self._http_client,
+                    http_client=batch_http,
                 )
                 utc_now, _, _ = now_timestamps()
                 resp_json = json.dumps(resp.to_dict(), ensure_ascii=False)
@@ -238,6 +268,9 @@ class EetService:
                         response_json=resp_json,
                     )
                     retried += 1
+                    # Při síťovém výpadku (bez HTTP odpovědi) neblokujeme worker zbytečnými timeouty dalších položek
+                    if resp.http_status is None:
+                        break
                 else:
                     self.db.update_eet_submission(
                         sub_id,
@@ -253,80 +286,87 @@ class EetService:
                         response_json=resp_json,
                     )
                     errors += 1
-
-            return {"processed": len(due), "sent": sent, "retried": retried, "errors": errors}
         finally:
-            self._queue_lock.release()
+            if own_http:
+                batch_http.close()
+
+        return {"processed": processed, "sent": sent, "retried": retried, "errors": errors}
 
     def renew_certificate_now(self, force: bool = False) -> dict[str, Any]:
-        """Spustí automatickou obnovu certifikátu přes CAEET API JWT."""
+        """Spustí automatickou obnovu certifikátu přes CAEET API JWT (pod meziprocesovým zámkem)."""
         with self._renew_lock:
-            s = self.db.get_all_settings()
-            env = s.get("eet_env", "playground") or "playground"
-            renew_days = int(s.get("eet_renew_days_before", "21") or 21)
-            cert = self.load_active_cert(s)
+            with try_file_lock(self.db.db_path.parent / ".eet_renew.lock") as got_flock:
+                if not got_flock:
+                    return {"renewed": False, "skipped": True, "reason": "Obnova certifikátu již probíhá v jiném procesu."}
+                return self._renew_certificate_locked(force=force)
 
-            if not force and cert.days_remaining > renew_days:
-                return {
-                    "renewed": False,
-                    "skipped": True,
-                    "reason": f"Certifikát je ještě platný {cert.days_remaining} dnů (obnova nastavena na ≤ {renew_days} dnů).",
-                    "cert": cert.to_public_dict(),
-                }
+    def _renew_certificate_locked(self, force: bool = False) -> dict[str, Any]:
+        s = self.db.get_all_settings()
+        env = s.get("eet_env", "playground") or "playground"
+        renew_days = int(s.get("eet_renew_days_before", "21") or 21)
+        cert = self.load_active_cert(s)
 
-            utc_now, _, _ = now_timestamps()
-            caeet = CaeetRenewalClient(env=env)
-            try:
-                res = caeet.renew_certificate(cert, http_client=self._http_client)
-                new_loaded: LoadedCertificate = res["loaded_cert"]
-                current_path = Path(s.get("eet_cert_path") or str(self.eet_dir / f"eet_{new_loaded.eic or 'cert'}.p12"))
-                saved_path = save_p12_secure(res["p12_bytes"], current_path, archive_dir=self.eet_dir / "archive")
-                self.db.set_setting("eet_cert_path", str(saved_path))
-                self.db.set_setting("eet_cert_password", res["password"])
-                self.db.set_setting("eet_last_renew_status", "ok")
-                self.db.set_setting("eet_last_renew_error", "")
-                self.db.set_setting("eet_last_renew_at", utc_now)
-                # Teprve po bezpečném uložení potvrdíme stažení na CA EET
-                ack_ok = caeet.ack_download(cert, res["req_id"], http_client=self._http_client)
-                self.db.log_audit_event(
-                    "EET_CERT_RENEWED",
-                    {
-                        "req_id": res["req_id"],
-                        "new_serial": new_loaded.serial_number,
-                        "new_valid_to": new_loaded.not_valid_after_utc.isoformat(),
-                        "ack_ok": ack_ok,
-                    },
-                )
-                return {
-                    "renewed": True,
+        if not force and cert.days_remaining > renew_days:
+            return {
+                "renewed": False,
+                "skipped": True,
+                "reason": f"Certifikát je ještě platný {cert.days_remaining} dnů (obnova nastavena na ≤ {renew_days} dnů).",
+                "cert": cert.to_public_dict(),
+            }
+
+        utc_now, _, _ = now_timestamps()
+        caeet = CaeetRenewalClient(env=env)
+        try:
+            res = caeet.renew_certificate(cert, http_client=self._http_client)
+            new_loaded: LoadedCertificate = res["loaded_cert"]
+            current_path = Path(s.get("eet_cert_path") or str(self.eet_dir / f"eet_{new_loaded.eic or 'cert'}.p12"))
+            saved_path = save_p12_secure(res["p12_bytes"], current_path, archive_dir=self.eet_dir / "archive")
+            self.db.set_setting("eet_cert_path", str(saved_path))
+            self.db.set_setting("eet_cert_password", res["password"])
+            self.db.set_setting("eet_last_renew_status", "ok")
+            self.db.set_setting("eet_last_renew_error", "")
+            self.db.set_setting("eet_last_renew_at", utc_now)
+            # Teprve po bezpečném uložení potvrdíme stažení na CA EET
+            ack_ok = caeet.ack_download(cert, res["req_id"], http_client=self._http_client)
+            self.db.log_audit_event(
+                "EET_CERT_RENEWED",
+                {
                     "req_id": res["req_id"],
+                    "new_serial": new_loaded.serial_number,
+                    "new_valid_to": new_loaded.not_valid_after_utc.isoformat(),
                     "ack_ok": ack_ok,
-                    "cert": new_loaded.to_public_dict(),
-                }
-            except Exception as exc:
-                err_text = str(exc)
-                self.db.set_setting("eet_last_renew_status", "error")
-                self.db.set_setting("eet_last_renew_error", err_text[:500])
-                self.db.set_setting("eet_last_renew_at", utc_now)
-                self.db.log_audit_event("EET_CERT_RENEW_FAILED", {"error": err_text[:500]})
-                self._send_alert_email(
-                    s,
-                    subject="POKLADNA EET 2.0: Automatická obnova certifikátu SELHALA",
-                    body=(
-                        f"Automatická obnova pokladního certifikátu EET 2.0 ({env}) se nezdařila.\n\n"
-                        f"Chyba: {err_text}\n"
-                        f"Současný certifikát (EIČ {cert.eic}) vyprší: {cert.not_valid_after_utc.isoformat()} "
-                        f"(zbývá {cert.days_remaining} dnů).\n\n"
-                        "Pokud problém přetrvá, obnovte prosím certifikát ručně v portálu MOJE daně (DIS+) "
-                        "a nahrajte nový soubor .p12 v Nastavení pokladny."
-                    ),
-                    cooldown_key="eet_last_cert_alert_at",
-                )
-                return {
-                    "renewed": False,
-                    "error": err_text,
-                    "cert": cert.to_public_dict(),
-                }
+                },
+            )
+            return {
+                "renewed": True,
+                "req_id": res["req_id"],
+                "ack_ok": ack_ok,
+                "cert": new_loaded.to_public_dict(),
+            }
+        except Exception as exc:
+            err_text = str(exc)
+            self.db.set_setting("eet_last_renew_status", "error")
+            self.db.set_setting("eet_last_renew_error", err_text[:500])
+            self.db.set_setting("eet_last_renew_at", utc_now)
+            self.db.log_audit_event("EET_CERT_RENEW_FAILED", {"error": err_text[:500]})
+            self._send_alert_email(
+                s,
+                subject="POKLADNA EET 2.0: Automatická obnova certifikátu SELHALA",
+                body=(
+                    f"Automatická obnova pokladního certifikátu EET 2.0 ({env}) se nezdařila.\n\n"
+                    f"Chyba: {err_text}\n"
+                    f"Současný certifikát (EIČ {cert.eic}) vyprší: {cert.not_valid_after_utc.isoformat()} "
+                    f"(zbývá {cert.days_remaining} dnů).\n\n"
+                    "Pokud problém přetrvá, obnovte prosím certifikát ručně v portálu MOJE daně (DIS+) "
+                    "a nahrajte nový soubor .p12 v Nastavení pokladny."
+                ),
+                cooldown_key="eet_last_cert_alert_at",
+            )
+            return {
+                "renewed": False,
+                "error": err_text,
+                "cert": cert.to_public_dict(),
+            }
 
     def _send_alert_email(
         self,

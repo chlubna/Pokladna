@@ -37,10 +37,22 @@ TABLES_TO_WIPE = (
     "eet_submissions",
     "receipt_vat_summary",
     "receipt_items",
+    "payment_attempts",
     "receipts",
     "z_reports",
     "print_log",
     "audit_log",
+    "email_outbox",
+)
+
+TRANSIENT_SETTINGS_TO_RESET = (
+    "stats_last_monthly_sent",
+    "stats_last_yearly_sent",
+    "eet_last_queue_alert_at",
+    "eet_last_cert_alert_at",
+    "gdrive_failed_since_utc",
+    "gdrive_last_error",
+    "gdrive_next_retry_at_utc",
 )
 
 
@@ -79,6 +91,9 @@ def main() -> int:
                 f"DELETE FROM sqlite_sequence WHERE name IN ({placeholders});",
                 TABLES_TO_WIPE,
             )
+            for key in TRANSIENT_SETTINGS_TO_RESET:
+                conn.execute("UPDATE settings SET value = '' WHERE key = ?;", (key,))
+                print(f"  Vynulován stavový klíč settings.{key}")
         conn.execute("VACUUM;")
     finally:
         conn.close()

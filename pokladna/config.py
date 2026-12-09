@@ -41,7 +41,7 @@ DEFAULT_SETTINGS = {
     "shop_dic": "CZ00000000",
     "receipt_footer": "Děkujeme za Váš nákup!",
     "printer_mode": "mock",  # "mock" | "epson_usb"
-    "printer_device": "/dev/usb/lp0",
+    "printer_device": "/dev/epson-tm-t88v",
     "printer_codepage": "cp852",
     "printer_width": "42",
     "drawer_pin": "0",

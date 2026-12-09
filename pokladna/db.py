@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
+import shutil
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
@@ -52,7 +55,7 @@ CREATE TABLE IF NOT EXISTS receipts (
     created_at_utc TEXT NOT NULL,
     created_at_local TEXT NOT NULL,
     business_date TEXT NOT NULL,
-    payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'card')),
+    payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'card', 'bank_transfer')),
     terminal_status TEXT NOT NULL DEFAULT 'none',
     terminal_ref TEXT,
     subtotal_halere INTEGER NOT NULL,
@@ -71,8 +74,46 @@ CREATE TABLE IF NOT EXISTS receipts (
     card_paid_halere INTEGER NOT NULL DEFAULT 0,
     shop_snapshot_json TEXT NOT NULL,
     payload_sha256 TEXT NOT NULL,
-    client_request_id TEXT
+    client_request_id TEXT,
+    payment_attempt_id INTEGER,
+    card_auth_code TEXT,
+    card_masked_pan TEXT,
+    card_brand TEXT,
+    card_aid TEXT,
+    card_tid TEXT,
+    order_id INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS payment_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    attempt_uid TEXT NOT NULL UNIQUE,
+    client_request_id TEXT,
+    kind TEXT NOT NULL DEFAULT 'SALE' CHECK (kind IN ('SALE', 'REFUND')),
+    amount_halere INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'CZK',
+    status TEXT NOT NULL DEFAULT 'CREATED' CHECK (status IN ('CREATED', 'PENDING', 'APPROVED', 'DECLINED', 'CANCELLED', 'UNVERIFIED')),
+    cart_snapshot_json TEXT,
+    receipt_id INTEGER REFERENCES receipts(id),
+    auth_code TEXT,
+    masked_pan TEXT,
+    card_brand TEXT,
+    aid TEXT,
+    tid TEXT,
+    terminal_ref TEXT,
+    response_code TEXT,
+    response_message TEXT,
+    raw_request TEXT,
+    raw_response TEXT,
+    created_at_utc TEXT NOT NULL,
+    updated_at_utc TEXT NOT NULL,
+    completed_at_utc TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_attempts_status
+    ON payment_attempts(status);
+
+CREATE INDEX IF NOT EXISTS idx_payment_attempts_client_req
+    ON payment_attempts(client_request_id);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_storno_of
     ON receipts(storno_of_id)
@@ -336,6 +377,100 @@ class Database:
         finally:
             conn.close()
 
+    def _migrate_receipts_check_constraint(self, conn: sqlite3.Connection) -> None:
+        """Jednorázová bezpečná přestavba tabulky receipts pro rozšíření CHECK na 'bank_transfer'."""
+        cols_list = [
+            "id", "receipt_no", "doc_type", "storno_of_id", "storno_reason",
+            "created_at_utc", "created_at_local", "business_date",
+            "payment_method", "terminal_status", "terminal_ref",
+            "subtotal_halere", "item_discount_halere",
+            "cart_discount_type", "cart_discount_value", "cart_discount_halere",
+            "total_discount_halere", "total_halere", "net_total_halere", "vat_total_halere",
+            "cash_tendered_halere", "cash_change_halere",
+            "voucher_redeemed_halere", "cash_paid_halere", "card_paid_halere",
+            "shop_snapshot_json", "payload_sha256", "client_request_id",
+            "payment_attempt_id", "card_auth_code", "card_masked_pan",
+            "card_brand", "card_aid", "card_tid", "order_id",
+        ]
+        cols_csv = ", ".join(cols_list)
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute("DROP TRIGGER IF EXISTS trg_receipts_no_update;")
+            conn.execute("DROP TRIGGER IF EXISTS trg_receipts_no_delete;")
+            conn.execute("ALTER TABLE receipts RENAME TO receipts_legacy_migr;")
+            conn.execute(
+                """
+                CREATE TABLE receipts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    receipt_no TEXT NOT NULL UNIQUE,
+                    doc_type TEXT NOT NULL CHECK (doc_type IN ('SALE', 'STORNO')),
+                    storno_of_id INTEGER REFERENCES receipts(id),
+                    storno_reason TEXT,
+                    created_at_utc TEXT NOT NULL,
+                    created_at_local TEXT NOT NULL,
+                    business_date TEXT NOT NULL,
+                    payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'card', 'bank_transfer')),
+                    terminal_status TEXT NOT NULL DEFAULT 'none',
+                    terminal_ref TEXT,
+                    subtotal_halere INTEGER NOT NULL,
+                    item_discount_halere INTEGER NOT NULL DEFAULT 0,
+                    cart_discount_type TEXT NOT NULL DEFAULT 'none',
+                    cart_discount_value INTEGER NOT NULL DEFAULT 0,
+                    cart_discount_halere INTEGER NOT NULL DEFAULT 0,
+                    total_discount_halere INTEGER NOT NULL DEFAULT 0,
+                    total_halere INTEGER NOT NULL,
+                    net_total_halere INTEGER NOT NULL,
+                    vat_total_halere INTEGER NOT NULL,
+                    cash_tendered_halere INTEGER,
+                    cash_change_halere INTEGER,
+                    voucher_redeemed_halere INTEGER NOT NULL DEFAULT 0,
+                    cash_paid_halere INTEGER NOT NULL DEFAULT 0,
+                    card_paid_halere INTEGER NOT NULL DEFAULT 0,
+                    shop_snapshot_json TEXT NOT NULL,
+                    payload_sha256 TEXT NOT NULL,
+                    client_request_id TEXT,
+                    payment_attempt_id INTEGER,
+                    card_auth_code TEXT,
+                    card_masked_pan TEXT,
+                    card_brand TEXT,
+                    card_aid TEXT,
+                    card_tid TEXT,
+                    order_id INTEGER
+                );
+                """
+            )
+            conn.execute(f"INSERT INTO receipts ({cols_csv}) SELECT {cols_csv} FROM receipts_legacy_migr;")
+            conn.execute("DROP TABLE receipts_legacy_migr;")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_storno_of ON receipts(storno_of_id) WHERE storno_of_id IS NOT NULL;")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_business_date ON receipts(business_date);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_receipts_created_at_utc ON receipts(created_at_utc);")
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_receipts_no_update
+                BEFORE UPDATE ON receipts
+                BEGIN
+                    SELECT RAISE(ABORT, 'Vystavený doklad nelze měnit (použijte storno).');
+                END;
+                """
+            )
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_receipts_no_delete
+                BEFORE DELETE ON receipts
+                BEGIN
+                    SELECT RAISE(ABORT, 'Vystavený doklad nelze smazat (použijte storno).');
+                END;
+                """
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON;")
+
     def init_db(self) -> None:
         conn = self.connect()
         try:
@@ -350,6 +485,23 @@ class Database:
                 conn.execute("ALTER TABLE receipts ADD COLUMN cash_paid_halere INTEGER NOT NULL DEFAULT 0;")
             if "card_paid_halere" not in cols:
                 conn.execute("ALTER TABLE receipts ADD COLUMN card_paid_halere INTEGER NOT NULL DEFAULT 0;")
+            for new_col, new_def in (
+                ("payment_attempt_id", "INTEGER"),
+                ("card_auth_code", "TEXT"),
+                ("card_masked_pan", "TEXT"),
+                ("card_brand", "TEXT"),
+                ("card_aid", "TEXT"),
+                ("card_tid", "TEXT"),
+                ("order_id", "INTEGER"),
+            ):
+                if new_col not in cols:
+                    conn.execute(f"ALTER TABLE receipts ADD COLUMN {new_col} {new_def};")
+            # Bezpečná migrace CHECK constraintu payment_method (přidání 'bank_transfer' pro budoucí QR platby)
+            tbl_row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'receipts'"
+            ).fetchone()
+            if tbl_row and "bank_transfer" not in (tbl_row["sql"] or ""):
+                self._migrate_receipts_check_constraint(conn)
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_client_req "
                 "ON receipts(client_request_id) WHERE client_request_id IS NOT NULL;"
@@ -453,7 +605,7 @@ class Database:
             "shop_dic": s.get("shop_dic", ""),
             "receipt_footer": s.get("receipt_footer", ""),
             "printer_mode": s.get("printer_mode", "mock"),
-            "printer_device": s.get("printer_device", "/dev/usb/lp0"),
+            "printer_device": s.get("printer_device", "/dev/epson-tm-t88v"),
             "printer_codepage": s.get("printer_codepage", "cp852"),
             "printer_width": int(s.get("printer_width", "42")),
             "drawer_pin": int(s.get("drawer_pin", "0")),
@@ -572,8 +724,12 @@ class Database:
                     val = str(raw_val).strip()
                 if key == "printer_mode" and val not in ("mock", "epson_usb"):
                     raise ValueError("Neplatný režim tiskárny.")
+                if key == "printer_device" and not re.fullmatch(r"/dev/(epson-tm-t88v|usb/lp\d+)", val):
+                    raise ValueError("Nepovolená cesta tiskárny (povoleno jen /dev/epson-tm-t88v nebo /dev/usb/lpX).")
                 if key == "eet_env" and val not in ("playground", "production"):
                     raise ValueError("Neplatné EET prostředí (povoleno playground nebo production).")
+                if key == "eet_id_jednotky" and (not val.isdigit() or int(val) <= 0):
+                    raise ValueError("ID evidenční jednotky musí být kladné celé číslo.")
                 conn.execute(
                     "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES (?, ?, ?)",
                     (key, val, utc_now),
@@ -645,7 +801,7 @@ class Database:
         client_request_id: str | None = None,
         voucher_redeemed_kc: int = 0,
     ) -> tuple[dict[str, Any], bool]:
-        if payment_method not in ("cash", "card"):
+        if payment_method not in ("cash", "card", "bank_transfer"):
             raise ValueError("Neplatný způsob platby.")
         if int(voucher_redeemed_kc or 0) < 0:
             raise ValueError("Hodnota uplatněného poukazu nemůže být záporná.")
@@ -685,6 +841,7 @@ class Database:
                         "discount_type": item.get("discount_type", "none"),
                         "discount_value": int(item.get("discount_value", 0)),
                         "custom_name": custom_name,
+                        "is_outside_vat": cid == VOUCHER_CATEGORY_ID,
                     }
                 )
 
@@ -716,6 +873,8 @@ class Database:
                     if cash_tendered_h < remainder_h:
                         raise ValueError("Přijatá hotovost je nižší než částka k doplatku.")
                     cash_change_h = cash_tendered_h - remainder_h
+                terminal_status = "none"
+            elif payment_method == "bank_transfer":
                 terminal_status = "none"
             else:
                 card_paid_h = remainder_h
@@ -1232,7 +1391,11 @@ class Database:
 
         cat_list = [dict(r) for r in cat_rows]
         voucher_sold_h = sum(int(c["total_halere"] or 0) for c in cat_list if int(c["category_id"]) == VOUCHER_CATEGORY_ID)
-        total_h = int(agg["total_halere"] or 0)
+        gross_billed_h = int(agg["total_halere"] or 0)
+        goods_total_h = gross_billed_h - voucher_sold_h
+        cash_h = int(agg["cash_halere"] or 0)
+        card_h = int(agg["card_halere"] or 0)
+        received_total_h = cash_h + card_h
 
         return {
             "doc_count": int(agg["doc_count"] or 0),
@@ -1240,12 +1403,14 @@ class Database:
             "storno_count": int(agg["storno_count"] or 0),
             "sale_total_halere": int(agg["sale_total_halere"] or 0),
             "storno_total_halere": int(agg["storno_total_halere"] or 0),
-            "cash_halere": int(agg["cash_halere"] or 0),
-            "card_halere": int(agg["card_halere"] or 0),
+            "cash_halere": cash_h,
+            "card_halere": card_h,
+            "received_total_halere": received_total_h,
             "voucher_redeemed_halere": int(agg["voucher_redeemed_halere"] or 0),
             "voucher_sold_halere": voucher_sold_h,
-            "goods_total_halere": total_h - voucher_sold_h,
-            "total_halere": total_h,
+            "goods_total_halere": goods_total_h,
+            "gross_billed_halere": gross_billed_h,
+            "total_halere": goods_total_h,
             "net_total_halere": int(agg["net_total_halere"] or 0),
             "vat_total_halere": int(agg["vat_total_halere"] or 0),
             "discount_total_halere": int(agg["discount_total_halere"] or 0),
@@ -1260,7 +1425,9 @@ class Database:
 
     def get_open_shift_summary(self) -> dict[str, Any]:
         with self.read() as conn:
-            last_z = conn.execute("SELECT id, last_receipt_id, created_at_utc, report_no FROM z_reports ORDER BY id DESC LIMIT 1").fetchone()
+            last_z = conn.execute(
+                "SELECT id, last_receipt_id, created_at_utc, report_no FROM z_reports WHERE report_kind = 'DAILY' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
         after_id = int(last_z["last_receipt_id"]) if (last_z and last_z["last_receipt_id"] is not None) else 0
         summary = self.compute_period_summary(after_receipt_id=after_id)
         summary["since_z_report_no"] = last_z["report_no"] if last_z else None
@@ -1270,7 +1437,7 @@ class Database:
     def create_z_report(self) -> dict[str, Any]:
         with self.transaction() as conn:
             last_z = conn.execute(
-                "SELECT id, last_receipt_id, created_at_utc FROM z_reports ORDER BY id DESC LIMIT 1"
+                "SELECT id, last_receipt_id, created_at_utc FROM z_reports WHERE report_kind = 'DAILY' ORDER BY id DESC LIMIT 1"
             ).fetchone()
             after_id = int(last_z["last_receipt_id"]) if (last_z and last_z["last_receipt_id"] is not None) else 0
 
@@ -1338,7 +1505,11 @@ class Database:
             period_start = last_z["created_at_utc"] if last_z else agg["first_created_utc"]
             last_receipt_id = agg["last_receipt_id"] if agg["last_receipt_id"] is not None else (last_z["last_receipt_id"] if last_z else None)
             voucher_sold_h = sum(int(c["total_halere"] or 0) for c in cat_rows if int(c["category_id"]) == VOUCHER_CATEGORY_ID)
-            total_h = int(agg["total_halere"] or 0)
+            gross_billed_h = int(agg["total_halere"] or 0)
+            goods_total_h = gross_billed_h - voucher_sold_h
+            cash_h = int(agg["cash_halere"] or 0)
+            card_h = int(agg["card_halere"] or 0)
+            received_total_h = cash_h + card_h
 
             summary_payload = {
                 "sale_total_halere": int(agg["sale_total_halere"] or 0),
@@ -1346,7 +1517,9 @@ class Database:
                 "discount_total_halere": int(agg["discount_total_halere"] or 0),
                 "voucher_redeemed_halere": int(agg["voucher_redeemed_halere"] or 0),
                 "voucher_sold_halere": voucher_sold_h,
-                "goods_total_halere": total_h - voucher_sold_h,
+                "goods_total_halere": goods_total_h,
+                "gross_billed_halere": gross_billed_h,
+                "received_total_halere": received_total_h,
                 "vat_summary": vat_rows,
                 "category_summary": cat_rows,
             }
@@ -1372,9 +1545,9 @@ class Database:
                     last_receipt_id,
                     int(agg["sale_count"] or 0),
                     int(agg["storno_count"] or 0),
-                    int(agg["cash_halere"] or 0),
-                    int(agg["card_halere"] or 0),
-                    int(agg["total_halere"] or 0),
+                    cash_h,
+                    card_h,
+                    goods_total_h,
                     int(agg["net_total_halere"] or 0),
                     int(agg["vat_total_halere"] or 0),
                     json.dumps(summary_payload, ensure_ascii=False),
@@ -1384,7 +1557,7 @@ class Database:
             self._log_audit(
                 conn,
                 "Z_REPORT_CREATED",
-                {"report_no": report_no, "total_halere": int(agg["total_halere"] or 0)},
+                {"report_no": report_no, "total_halere": goods_total_h, "received_total_halere": received_total_h},
                 ref_id=z_id,
             )
 
@@ -1479,7 +1652,11 @@ class Database:
                 report_no = self._next_z_report_no(conn, date_to)
 
             voucher_sold_h = sum(int(c["total_halere"] or 0) for c in cat_rows if int(c["category_id"]) == VOUCHER_CATEGORY_ID)
-            total_h = int(agg["total_halere"] or 0)
+            gross_billed_h = int(agg["total_halere"] or 0)
+            goods_total_h = gross_billed_h - voucher_sold_h
+            cash_h = int(agg["cash_halere"] or 0)
+            card_h = int(agg["card_halere"] or 0)
+            received_total_h = cash_h + card_h
 
             summary_payload = {
                 "sale_total_halere": int(agg["sale_total_halere"] or 0),
@@ -1487,7 +1664,9 @@ class Database:
                 "discount_total_halere": int(agg["discount_total_halere"] or 0),
                 "voucher_redeemed_halere": int(agg["voucher_redeemed_halere"] or 0),
                 "voucher_sold_halere": voucher_sold_h,
-                "goods_total_halere": total_h - voucher_sold_h,
+                "goods_total_halere": goods_total_h,
+                "gross_billed_halere": gross_billed_h,
+                "received_total_halere": received_total_h,
                 "vat_summary": vat_rows,
                 "category_summary": cat_rows,
                 "date_from": date_from,
@@ -1517,9 +1696,9 @@ class Database:
                     agg["last_receipt_id"],
                     int(agg["sale_count"] or 0),
                     int(agg["storno_count"] or 0),
-                    int(agg["cash_halere"] or 0),
-                    int(agg["card_halere"] or 0),
-                    int(agg["total_halere"] or 0),
+                    cash_h,
+                    card_h,
+                    goods_total_h,
                     int(agg["net_total_halere"] or 0),
                     int(agg["vat_total_halere"] or 0),
                     json.dumps(summary_payload, ensure_ascii=False),
@@ -1531,7 +1710,7 @@ class Database:
             self._log_audit(
                 conn,
                 f"AUTO_{report_kind}_Z_REPORT",
-                {"report_no": report_no, "period_key": period_key, "total_halere": int(agg["total_halere"] or 0)},
+                {"report_no": report_no, "period_key": period_key, "total_halere": goods_total_h, "received_total_halere": received_total_h},
                 ref_id=z_id,
             )
 
@@ -1695,26 +1874,40 @@ class Database:
         self.backup_dir.mkdir(parents=True, exist_ok=True)
         _, local_now, _ = now_timestamps()
         stamp = local_now.replace(":", "-").replace("T", "_").split("+")[0]
-        target = self.backup_dir / f"pokladna_{stamp}.db"
+        tmp_db = self.backup_dir / f".tmp_pokladna_{stamp}.db"
+        target = self.backup_dir / f"pokladna_{stamp}.db.gz"
 
         src = self.connect()
         try:
-            dst = sqlite3.connect(str(target))
+            dst = sqlite3.connect(str(tmp_db))
             try:
                 src.backup(dst)
+                chk = dst.execute("PRAGMA quick_check;").fetchone()
+                if not chk or str(chk[0]).lower() != "ok":
+                    raise RuntimeError(f"Kontrola integrity zálohy selhala: {chk}")
             finally:
                 dst.close()
+        except Exception:
+            tmp_db.unlink(missing_ok=True)
+            raise
         finally:
             src.close()
 
-        # Úklid starších záloh
+        try:
+            with tmp_db.open("rb") as f_in, gzip.open(target, "wb", compresslevel=6) as f_out:
+                shutil.copyfileobj(f_in, f_out)
+        finally:
+            tmp_db.unlink(missing_ok=True)
+
+        # Úklid starších záloh (.db i .db.gz)
         removed = 0
         if retention_days > 0:
             cutoff = datetime.now(timezone.utc).timestamp() - retention_days * 86400
-            for path in self.backup_dir.glob("pokladna_*.db"):
-                if path != target and path.stat().st_mtime < cutoff:
-                    path.unlink(missing_ok=True)
-                    removed += 1
+            for pattern in ("pokladna_*.db.gz", "pokladna_*.db"):
+                for path in self.backup_dir.glob(pattern):
+                    if path != target and path.stat().st_mtime < cutoff:
+                        path.unlink(missing_ok=True)
+                        removed += 1
 
         size_bytes = target.stat().st_size
         self.log_audit_event("BACKUP_CREATED", {"file": target.name, "size_bytes": size_bytes, "removed_old": removed})
@@ -1723,7 +1916,8 @@ class Database:
     def list_backups(self, limit: int = 20) -> list[dict[str, Any]]:
         if not self.backup_dir.exists():
             return []
-        files = sorted(self.backup_dir.glob("pokladna_*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+        found = list(self.backup_dir.glob("pokladna_*.db.gz")) + list(self.backup_dir.glob("pokladna_*.db"))
+        files = sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
         out = []
         for p in files[:limit]:
             st = p.stat()
@@ -2029,13 +2223,25 @@ class Database:
             extra = conn.execute(
                 """
                 SELECT
-                    SUM(CASE WHEN payment_method = 'cash' AND doc_type = 'SALE' THEN 1
-                             WHEN payment_method = 'cash' AND doc_type = 'STORNO' THEN -1
-                             ELSE 0 END) AS cash_count,
-                    SUM(CASE WHEN payment_method = 'card' AND doc_type = 'SALE' THEN 1
-                             WHEN payment_method = 'card' AND doc_type = 'STORNO' THEN -1
-                             ELSE 0 END) AS card_count,
-                    MAX(CASE WHEN doc_type = 'SALE' THEN total_halere ELSE NULL END) AS max_sale_halere
+                    SUM(CASE
+                        WHEN cash_paid_halere > 0 THEN 1
+                        WHEN cash_paid_halere < 0 THEN -1
+                        WHEN voucher_redeemed_halere = 0 AND cash_paid_halere = 0 AND card_paid_halere = 0 AND payment_method = 'cash' AND doc_type = 'SALE' THEN 1
+                        WHEN voucher_redeemed_halere = 0 AND cash_paid_halere = 0 AND card_paid_halere = 0 AND payment_method = 'cash' AND doc_type = 'STORNO' THEN -1
+                        ELSE 0 END) AS cash_count,
+                    SUM(CASE
+                        WHEN card_paid_halere > 0 THEN 1
+                        WHEN card_paid_halere < 0 THEN -1
+                        WHEN voucher_redeemed_halere = 0 AND cash_paid_halere = 0 AND card_paid_halere = 0 AND payment_method = 'card' AND doc_type = 'SALE' THEN 1
+                        WHEN voucher_redeemed_halere = 0 AND cash_paid_halere = 0 AND card_paid_halere = 0 AND payment_method = 'card' AND doc_type = 'STORNO' THEN -1
+                        ELSE 0 END) AS card_count,
+                    SUM(CASE
+                        WHEN voucher_redeemed_halere > 0 THEN 1
+                        WHEN voucher_redeemed_halere < 0 THEN -1
+                        ELSE 0 END) AS voucher_redeemed_count,
+                    MAX(CASE WHEN doc_type = 'SALE' THEN
+                        total_halere - COALESCE((SELECT SUM(ri.total_halere) FROM receipt_items ri WHERE ri.receipt_id = receipts.id AND ri.category_id = 5), 0)
+                    ELSE NULL END) AS max_sale_halere
                 FROM receipts
                 WHERE business_date >= ? AND business_date <= ?
                 """,
@@ -2045,14 +2251,14 @@ class Database:
             day_rows = conn.execute(
                 """
                 SELECT
-                    business_date,
-                    COALESCE(SUM(total_halere), 0) AS total_halere,
-                    SUM(CASE WHEN doc_type = 'SALE' THEN 1 ELSE 0 END) AS sale_count,
-                    SUM(CASE WHEN doc_type = 'STORNO' THEN 1 ELSE 0 END) AS storno_count
-                FROM receipts
-                WHERE business_date >= ? AND business_date <= ?
-                GROUP BY business_date
-                ORDER BY business_date ASC
+                    r.business_date,
+                    COALESCE(SUM(r.total_halere - COALESCE((SELECT SUM(ri.total_halere) FROM receipt_items ri WHERE ri.receipt_id = r.id AND ri.category_id = 5), 0)), 0) AS total_halere,
+                    SUM(CASE WHEN r.doc_type = 'SALE' THEN 1 ELSE 0 END) AS sale_count,
+                    SUM(CASE WHEN r.doc_type = 'STORNO' THEN 1 ELSE 0 END) AS storno_count
+                FROM receipts r
+                WHERE r.business_date >= ? AND r.business_date <= ?
+                GROUP BY r.business_date
+                ORDER BY r.business_date ASC
                 """,
                 (date_from, date_to),
             ).fetchall()
@@ -2060,11 +2266,11 @@ class Database:
             hour_rows = conn.execute(
                 """
                 SELECT
-                    CAST(substr(created_at_local, 12, 2) AS INTEGER) AS hour,
-                    COALESCE(SUM(total_halere), 0) AS total_halere,
-                    SUM(CASE WHEN doc_type = 'SALE' THEN 1 ELSE 0 END) AS sale_count
-                FROM receipts
-                WHERE business_date >= ? AND business_date <= ?
+                    CAST(substr(r.created_at_local, 12, 2) AS INTEGER) AS hour,
+                    COALESCE(SUM(r.total_halere - COALESCE((SELECT SUM(ri.total_halere) FROM receipt_items ri WHERE ri.receipt_id = r.id AND ri.category_id = 5), 0)), 0) AS total_halere,
+                    SUM(CASE WHEN r.doc_type = 'SALE' THEN 1 ELSE 0 END) AS sale_count
+                FROM receipts r
+                WHERE r.business_date >= ? AND r.business_date <= ?
                 GROUP BY hour
                 ORDER BY hour ASC
                 """,
@@ -2191,6 +2397,11 @@ class Database:
             "storno_total_halere": int(summary["storno_total_halere"]),
             "cash_halere": int(summary["cash_halere"]),
             "card_halere": int(summary["card_halere"]),
+            "received_total_halere": int(summary["received_total_halere"]),
+            "voucher_sold_halere": int(summary["voucher_sold_halere"]),
+            "voucher_redeemed_halere": int(summary["voucher_redeemed_halere"]),
+            "voucher_redeemed_count": max(int(extra["voucher_redeemed_count"] or 0), 0),
+            "goods_total_halere": int(summary["goods_total_halere"]),
             "cash_count": max(int(extra["cash_count"] or 0), 0),
             "card_count": max(int(extra["card_count"] or 0), 0),
             "total_halere": total_h,

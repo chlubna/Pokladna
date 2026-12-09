@@ -337,7 +337,7 @@ def test_voucher_sale_redemption_storno_zreport_and_eet(tmp_path: Path):
     app = create_app(db=db, start_eet_worker=False)
     tc = TestClient(app)
 
-    # 1. Prodej dárkového poukazu za 500 Kč (mimo DPH / 0 %, platba hotově)
+    # 1. Prodej dárkového poukazu za 500 Kč (mimo DPH, platba hotově)
     r_sell = tc.post(
         "/api/receipts",
         json={
@@ -349,12 +349,15 @@ def test_voucher_sale_redemption_storno_zreport_and_eet(tmp_path: Path):
     assert r_sell.status_code == 200, r_sell.text
     sell_data = r_sell.json()
     assert sell_data["total_halere"] == 50000
+    assert sell_data["net_total_halere"] == 0
     assert sell_data["vat_total_halere"] == 0
+    assert sell_data["vat_summary"] == []
     assert sell_data["cash_paid_halere"] == 50000
     assert sell_data["voucher_redeemed_halere"] == 0
     assert sell_data["print_result"]["drawer_opened"] is True
     assert sell_data["eet"]["status"] == "PENDING"
     assert "Dárkový poukaz (mimo DPH)" in sell_data["preview_text"]
+    assert "Rozpis DPH:" not in sell_data["preview_text"]
 
     # 2. Zákaz uplatnění poukazu na nákup poukazu
     r_bad1 = tc.post(
@@ -430,21 +433,36 @@ def test_voucher_sale_redemption_storno_zreport_and_eet(tmp_path: Path):
     assert due_eet[0]["cash_paid_halere"] == 50000
     assert due_eet[1]["cash_paid_halere"] == 30000
 
-    # 7. Z-uzávěrka musí sedět na haléř:
-    # Prodej: 500 (poukaz) + 800 (zboží) + 400 (zboží) = 1700 Kč
-    # Platby: 500 + 300 = 800 hotově, 0 kartou, 500 + 400 = 900 uplatněné poukazy -> 800 + 0 + 900 = 1700 Kč
+    # 7. Z-uzávěrka musí sedět účetně bez dvojího započítání:
+    # Zboží (s DPH): 800 + 400 = 1200 Kč (total_halere = goods_total_halere = 1200 Kč)
+    # Poukazy (mimo DPH): prodáno 500 Kč, uplatněno 900 Kč
+    # Přijaté platby: 500 + 300 = 800 hotově, 0 kartou -> received_total_halere = 800 Kč
+    # Účetní rovnost: goods (1200) + voucher_sold (500) == cash (800) + card (0) + voucher_redeemed (900)
     z_resp = tc.post("/api/reports/z")
     assert z_resp.status_code == 200
     z = z_resp.json()
-    assert z["total_halere"] == 170000
+    assert z["goods_total_halere"] == 120000
+    assert z["total_halere"] == 120000
     assert z["cash_halere"] == 80000
     assert z["card_halere"] == 0
+    assert z["received_total_halere"] == 80000
     assert z["voucher_redeemed_halere"] == 90000
     assert z["voucher_sold_halere"] == 50000
-    assert z["goods_total_halere"] == 120000
-    assert z["cash_halere"] + z["card_halere"] + z["voucher_redeemed_halere"] == z["total_halere"]
+    assert z["goods_total_halere"] + z["voucher_sold_halere"] == z["cash_halere"] + z["card_halere"] + z["voucher_redeemed_halere"]
+    assert "CELKEM ZBOŽÍ (DPH):" in z["preview_text"]
     assert "Uplatněné poukazy:" in z["preview_text"]
     assert "Prodej poukazů (mimo DPH):" in z["preview_text"]
+    assert "Celkem přijato (kasa+karta):" in z["preview_text"]
+
+    # 7b. Statistiky za dnešek: 4 druhy zboží dávají v součtu 100 % a cash_count = 2 (nepočítá 100% poukaz)
+    today_iso = sell_data["business_date"]
+    stats = db.compute_period_stats(today_iso, today_iso)
+    assert stats["goods_total_halere"] == 120000
+    assert stats["received_total_halere"] == 80000
+    assert stats["cash_count"] == 2
+    assert stats["card_count"] == 0
+    assert stats["voucher_redeemed_count"] == 2
+    assert round(sum(c["share_pct"] for c in stats["categories"]), 1) == 100.0
 
     # 8. Storno kombinované platby (mix_data) -> symetricky vrátí -800 total, -500 poukaz, -300 hotově
     st_resp = tc.post(
@@ -537,3 +555,81 @@ def test_email_outbox_queue_retry_and_6h_alerts(tmp_path: Path, monkeypatch):
     assert len(sent_calls) == 1
     assert proc["outbox_status"]["pending_email_count"] == 0
     assert proc["outbox_status"]["overdue_email_count"] == 0
+
+
+def test_security_namedays_bank_transfer_and_gzip_backup(tmp_path: Path):
+    import gzip
+    from datetime import date, datetime
+    from pokladna.config import LOCAL_TZ
+    from pokladna.namedays import NamedayProvider, get_offline_nameday
+
+    db = Database(db_path=tmp_path / "pokladna_sec.db", backup_dir=tmp_path / "backups")
+    app = create_app(db=db, start_eet_worker=False)
+    tc = TestClient(app)
+
+    # 1. Whitelist printer_device + validace eet_id_jednotky
+    bad_dev = tc.put(
+        "/api/settings",
+        headers={"X-POS-PIN": "1234"},
+        json={"printer_device": "/opt/pokladna/data/pokladna.db"},
+    )
+    assert bad_dev.status_code == 400
+
+    bad_jed = tc.put(
+        "/api/settings",
+        headers={"X-POS-PIN": "1234"},
+        json={"eet_id_jednotky": "11abc"},
+    )
+    assert bad_jed.status_code == 400
+
+    ok_dev = tc.put(
+        "/api/settings",
+        headers={"X-POS-PIN": "1234"},
+        json={"printer_device": "/dev/epson-tm-t88v", "eet_id_jednotky": "551803"},
+    )
+    assert ok_dev.status_code == 200
+
+    # 2. Připravená platební metoda bank_transfer (mimo EET 2.0) + tabulka payment_attempts
+    db.update_settings_and_categories({"eet_enabled": True}, None)
+    r_bt = tc.post(
+        "/api/receipts",
+        json={
+            "items": [{"category_id": 1, "quantity": 1, "unit_price_kc": 600}],
+            "payment_method": "bank_transfer",
+        },
+    )
+    assert r_bt.status_code == 200, r_bt.text
+    bt_data = r_bt.json()
+    assert bt_data["payment_method"] == "bank_transfer"
+    assert bt_data["eet"]["status"] == "DISABLED"
+    assert "Bankovní převod / QR" in bt_data["preview_text"]
+
+    # Ověř existenci tabulky payment_attempts v DB
+    with db.read() as conn:
+        pa_tbl = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='payment_attempts'").fetchone()
+        assert pa_tbl is not None
+
+    # 3. Komprimovaná záloha .db.gz s kontrolou integrity
+    bk = db.create_backup()
+    bk_path = Path(bk["path"])
+    assert bk_path.name.endswith(".db.gz")
+    assert bk_path.exists()
+    with gzip.open(bk_path, "rb") as gz:
+        header = gz.read(16)
+    assert header == b"SQLite format 3\x00"
+
+    # 4. Offline kalendář svátků (včetně Velikonoc)
+    assert "Vratislav" in get_offline_nameday(date(2026, 12, 9))
+    assert "Velikonoční pondělí" in get_offline_nameday(date(2026, 4, 6))
+    np = NamedayProvider(allow_online=False)
+    nd = np.get_for_datetime(datetime(2026, 12, 9, 12, 0, tzinfo=LOCAL_TZ))
+    assert nd["source"] == "offline"
+    assert "Vratislav" in nd["today"]
+    assert "Julie" in nd["tomorrow"]
+
+    # 5. PIN rate-limit (5 chybných pokusů -> 6. vrátí 429)
+    for _ in range(5):
+        r_bad = tc.post("/api/pin/verify", json={"pin": "9999"})
+        assert r_bad.status_code == 403
+    r_locked = tc.post("/api/pin/verify", json={"pin": "1234"})
+    assert r_locked.status_code == 429

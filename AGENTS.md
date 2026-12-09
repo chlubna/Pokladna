@@ -70,10 +70,10 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 6. **Automatické půlnoční a měsíční uzávěrky + e-mail účetní:**
    - Každou noc v `00:05` se automaticky uzavře uplynulý den (dny s 0 doklady se přeskakují) a po skončení posledního dne měsíce se vystaví měsíční uzávěrka `ZM-RRRR-MM` (o půlnoci bez tisku na papír).
    - V záložce *Uzávěrky* je historie Z-uzávěrek nefiltrovaná podle horního data a má vlastní přepínač **`Vše / Denní / Měsíční`**. Náhled X-přehledu má přímo v modálu tlačítko **Vytisknout**.
-   - **Automatický e-mail:** Měsíční uzávěrka se včetně přiloženého CSV (UTF-8 s BOM, oddělovač `;`) automaticky odešle přes SMTP (`smtp.gmail.com:465` s 16místným Google Heslem aplikace — ověřeno a funkční) na 2 adresy nastavené v *Nastavení* (`petamachkova@gmail.com`, `chlubna@gmail.com`).
+   - **Automatický e-mail:** Měsíční uzávěrka se (záměrně bez CSV přílohy – stačí souhrnný text uzávěrky) automaticky odešle přes SMTP (`smtp.gmail.com:465` s 16místným Google Heslem aplikace — ověřeno a funkční) na 2 adresy nastavené v *Nastavení* (`petamachkova@gmail.com`, `chlubna@gmail.com`). Detailní měsíční/roční HTML statistiky chodí jen na `report_email_1` (majitelka).
 7. **PIN zabezpečení, spořič со svátky a nouzový mobilní režim:**
    - **PIN** (výchozí `1234`, PBKDF2-SHA256): V Nastavení volitelné přepínače pro *Vstup do pokladny (nová relace přes `sessionStorage` + tlačítko Zamknout)*, *Storno*, *Nastavení* a *Z-uzávěrku*.
-   - **Spořič obrazovky:** Černé pozadí, velké zelené hodiny (`#34b86a`), české datum a **Dnes / Zítra má svátek** (`/api/namedays` přes `svatkyapi.cz`, denní cache). Spouští se po nečinnosti (nastavitelné v *Nastavení*, výchozí 5 min) nebo klepnutím na hodiny v liště; odemyká se lehkým potažením prstu (`touch-action: none` + `touchmove` 16 px) nebo dvojklikem s ochranou proti propadlému kliku na číselník.
+   - **Spořič obrazovky:** Černé pozadí, velké zelené hodiny (`#34b86a`), české datum a **Dnes / Zítra má svátek** (`/api/namedays` — vestavěný 100% offline český kalendář jmenin a svátků + max. 1× denně tichý pokus o obnovu přes `svatkyapi.cz`). Spouští se po nečinnosti (nastavitelné v *Nastavení*, výchozí 5 min) nebo klepnutím na hodiny v liště; odemyká se lehkým potažením prstu (`touch-action: none` + `touchmove` 16 px) nebo dvojklikem s ochranou proti propadlému kliku na číselník.
    - **Nouzový mobilní režim:** Automaticky se aktivuje na mobilu na výšku (`body.mobile-ui` se spodní lištou košíku a vysouvacím šuplíkem účtenky) i na šířku (`body.mobile-landscape` při výšce `< 520 px`), případně ručně dvojklikem na `🌸 KVĚTINÁŘSTVÍ` v záhlaví (`localStorage` konkrétního zařízení). Na Redmi Pad SE nemění ani pixel.
 8. **EET 2.0 (SOAP v4.1, offline fronta, automatická obnova certifikátu):**
    - Implementováno v `pokladna/eet/` (`client.py`, `cert_manager.py`, `service.py`) podle oficiálních specifikací `EETXMLSchema.xsd` v4.1 a `caeetapi_jwt.yml` (zákon č. 180/2026 Sb., ostrý start 1. 1. 2027).
@@ -109,3 +109,7 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
    - `sudo systemctl start pokladna.service`
 2. Po převozu do květinářství nastavit na tamním routeru DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
 3. Před 1. 1. 2027 zapnout v *Nastavení* ostré odesílání EET 2.0 (`eet_enabled=1`).
+
+**Ve frontě / budoucí rozšíření (viz `TODO_ZITRA.md`):**
+- Obousměrná integrace platebního terminálu **Ingenico Desk/3200 (Fio banka, IFSF)** — kompletní zadání v `docs/ingenico-ifsf-zadani.md`.
+- Jednoduchý online objednávkový systém kytic (web + modul v POS).

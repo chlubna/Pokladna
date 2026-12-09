@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import select
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -117,6 +121,8 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
             pay_label = "Poukaz + Hotovost"
         else:
             pay_label = "Poukaz + Karta"
+    elif receipt.get("payment_method") == "bank_transfer":
+        pay_label = "Bankovní převod / QR"
     else:
         pay_label = "Hotovost" if receipt.get("payment_method") == "cash" else "Platební karta"
     lines.append(_lr("Platba:", pay_label, width))
@@ -182,14 +188,16 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
         lines.append(_lr("Vráceno:", fmt_kc_whole(receipt.get("cash_change_halere") or 0), width))
         lines.append(sep)
 
-    lines.append("Rozpis DPH:")
-    lines.append(_lr("Sazba    Základ       DPH", "Celkem", width))
-    for v in receipt.get("vat_summary", []):
-        rate_s = f"{v['vat_rate']:>2}%"
-        net_s = fmt_kc(v["net_halere"]).rjust(10)
-        vat_s = fmt_kc(v["vat_halere"]).rjust(9)
-        gross_s = fmt_kc(v["gross_halere"])
-        lines.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
+    vat_rows = receipt.get("vat_summary", [])
+    if vat_rows:
+        lines.append("Rozpis DPH:")
+        lines.append(_lr("Sazba    Základ       DPH", "Celkem", width))
+        for v in vat_rows:
+            rate_s = f"{v['vat_rate']:>2}%"
+            net_s = fmt_kc(v["net_halere"]).rjust(10)
+            vat_s = fmt_kc(v["vat_halere"]).rjust(9)
+            gross_s = fmt_kc(v["gross_halere"])
+            lines.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
     if has_voucher_item:
         lines.append("* Dárkový poukaz nepodléhá DPH")
 
@@ -246,34 +254,42 @@ def format_report_text(
     lines.append(sep)
     lines.append(_lr("Počet prodejů:", str(summary.get("sale_count", 0)), width))
     lines.append(_lr("Počet storen:", str(summary.get("storno_count", 0)), width))
-    lines.append(_lr("Tržby hotovost:", fmt_kc_whole(summary.get("cash_halere", 0)), width))
-    lines.append(_lr("Tržby karta:", fmt_kc_whole(summary.get("card_halere", 0)), width))
+    cash_h = int(summary.get("cash_halere", 0) or 0)
+    card_h = int(summary.get("card_halere", 0) or 0)
+    received_h = int(summary.get("received_total_halere", cash_h + card_h))
     voucher_red = int(summary.get("voucher_redeemed_halere", 0) or 0)
-    if voucher_red != 0:
-        lines.append(_lr("Uplatněné poukazy:", fmt_kc_whole(voucher_red), width))
-    lines.append(dsep)
-    lines.append(_lr("CELKEM TRŽBA:", fmt_kc_whole(summary.get("total_halere", 0)), width))
-    lines.append(dsep)
     voucher_sold = int(summary.get("voucher_sold_halere", 0) or 0)
-    if voucher_sold != 0:
-        goods_tot = int(summary.get("goods_total_halere", int(summary.get("total_halere", 0)) - voucher_sold))
-        lines.append(_lr("Z toho zboží (DPH):", fmt_kc_whole(goods_tot), width))
+    goods_tot = int(summary.get("goods_total_halere", summary.get("total_halere", 0)) or 0)
+
+    lines.append(dsep)
+    lines.append(_lr("CELKEM ZBOŽÍ (DPH):", fmt_kc_whole(goods_tot), width))
+    lines.append(dsep)
+    if voucher_sold != 0 or voucher_red != 0:
         lines.append(_lr("Prodej poukazů (mimo DPH):", fmt_kc_whole(voucher_sold), width))
+        lines.append(_lr("Uplatněné poukazy:", fmt_kc_whole(voucher_red), width))
         lines.append(sep)
-    lines.append("Rozpis DPH:")
-    lines.append(_lr("Sazba    Základ       DPH", "Celkem", width))
-    for v in summary.get("vat_summary", []):
-        rate_s = f"{v['vat_rate']:>2}%"
-        net_s = fmt_kc(v["net_halere"]).rjust(10)
-        vat_s = fmt_kc(v["vat_halere"]).rjust(9)
-        gross_s = fmt_kc(v["gross_halere"])
-        lines.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
+    lines.append(_lr("Přijato hotovost:", fmt_kc_whole(cash_h), width))
+    lines.append(_lr("Přijato karta:", fmt_kc_whole(card_h), width))
+    if voucher_sold != 0 or voucher_red != 0:
+        lines.append(_lr("Celkem přijato (kasa+karta):", fmt_kc_whole(received_h), width))
+    lines.append(sep)
+    vat_rows = summary.get("vat_summary", [])
+    if vat_rows:
+        lines.append("Rozpis DPH:")
+        lines.append(_lr("Sazba    Základ       DPH", "Celkem", width))
+        for v in vat_rows:
+            rate_s = f"{v['vat_rate']:>2}%"
+            net_s = fmt_kc(v["net_halere"]).rjust(10)
+            vat_s = fmt_kc(v["vat_halere"]).rjust(9)
+            gross_s = fmt_kc(v["gross_halere"])
+            lines.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
 
     if summary.get("category_summary"):
         lines.append(sep)
         lines.append("Podle druhů zboží:")
         for c in summary["category_summary"]:
-            lines.append(_lr(f"{c['category_name']} ({c['quantity']} ks)", fmt_kc_whole(c["total_halere"]), width))
+            tag = " [mimo DPH]" if int(c.get("category_id") or 0) == VOUCHER_CATEGORY_ID else ""
+            lines.append(_lr(f"{c['category_name']}{tag} ({c['quantity']} ks)", fmt_kc_whole(c["total_halere"]), width))
 
     lines.append(sep)
     lines.append("")
@@ -310,7 +326,40 @@ class PrintResult:
 
 
 class PrinterService:
-    """Sjednocený přístup k tiskárně a pokladní zásuvce."""
+    """Sjednocený přístup k tiskárně a pokladní zásuvce (se zámkem a timeoutem proti zaseknutí USB)."""
+
+    def __init__(self, io_timeout_sec: float = 3.0) -> None:
+        self._io_lock = threading.Lock()
+        self.io_timeout_sec = io_timeout_sec
+
+    @staticmethod
+    def _write_device_bytes(device: str, payload: bytes, timeout_sec: float) -> None:
+        if os.name == "posix" and hasattr(os, "O_NONBLOCK"):
+            fd = os.open(device, os.O_WRONLY | os.O_NONBLOCK)
+            try:
+                view = memoryview(payload)
+                written = 0
+                deadline = time.monotonic() + timeout_sec
+                while written < len(payload):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Tiskárna neodpovídá (zkontrolujte papír nebo zapnutí).")
+                    _, writable, _ = select.select([], [fd], [], min(remaining, 0.5))
+                    if not writable:
+                        continue
+                    try:
+                        n = os.write(fd, view[written:])
+                        if n <= 0:
+                            raise OSError("Zápis do tiskárny vrátil 0 bajtů.")
+                        written += n
+                    except BlockingIOError:
+                        continue
+            finally:
+                os.close(fd)
+        else:
+            with Path(device).open("wb") as fh:
+                fh.write(payload)
+                fh.flush()
 
     @staticmethod
     def _build_escpos_bytes(text: str, codepage: str = "cp852", open_drawer: bool = False, drawer_pin: int = 0) -> bytes:
@@ -344,15 +393,13 @@ class PrinterService:
                 error_message=None,
             )
 
-        device = settings.get("printer_device", "/dev/usb/lp0")
+        device = settings.get("printer_device", "/dev/epson-tm-t88v")
         codepage = settings.get("printer_codepage", "cp852")
         drawer_pin = int(settings.get("drawer_pin", 0))
         payload = self._build_escpos_bytes(text, codepage=codepage, open_drawer=open_drawer, drawer_pin=drawer_pin)
         try:
-            dev_path = Path(device)
-            with dev_path.open("wb") as fh:
-                fh.write(payload)
-                fh.flush()
+            with self._io_lock:
+                self._write_device_bytes(device, payload, self.io_timeout_sec)
             return PrintResult(
                 driver="epson_usb",
                 status="ok",
@@ -380,13 +427,12 @@ class PrinterService:
                 error_message=None,
             )
 
-        device = settings.get("printer_device", "/dev/usb/lp0")
+        device = settings.get("printer_device", "/dev/epson-tm-t88v")
         drawer_pin = int(settings.get("drawer_pin", 0))
         payload = self._build_drawer_pulse(drawer_pin=drawer_pin)
         try:
-            with Path(device).open("wb") as fh:
-                fh.write(payload)
-                fh.flush()
+            with self._io_lock:
+                self._write_device_bytes(device, payload, self.io_timeout_sec)
             return PrintResult(
                 driver="epson_usb",
                 status="ok",

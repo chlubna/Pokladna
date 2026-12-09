@@ -56,6 +56,7 @@ class ComputedItem:
     net_halere: int
     vat_halere: int
     custom_name: str | None = None
+    is_outside_vat: bool = False
 
 
 @dataclass
@@ -79,6 +80,7 @@ class ComputedReceipt:
     total_halere: int
     net_total_halere: int
     vat_total_halere: int
+    outside_vat_total_halere: int = 0
 
 
 def _allocate_whole_kc_discount(weights_kc: list[int], discount_kc: int) -> list[int]:
@@ -160,6 +162,7 @@ def compute_receipt(
                 "discount_halere": kc_to_halere(d_kc),
                 "after_item_kc": after_item_kc,
                 "custom_name": (str(item.get("custom_name") or "").strip() or None),
+                "is_outside_vat": bool(item.get("is_outside_vat", False)),
             }
         )
 
@@ -188,11 +191,18 @@ def compute_receipt(
 
     computed_items: list[ComputedItem] = []
     gross_by_rate: dict[int, int] = {}
+    outside_vat_total_halere = 0
 
     for s, share_kc in zip(staged, alloc_kc):
         final_kc = s["after_item_kc"] - share_kc
         total_h = kc_to_halere(final_kc)
-        net_h, vat_h = split_vat_from_gross(total_h, s["vat_rate"])
+        is_outside_vat = bool(s["is_outside_vat"])
+        if is_outside_vat:
+            net_h, vat_h = 0, 0
+            outside_vat_total_halere += total_h
+        else:
+            net_h, vat_h = split_vat_from_gross(total_h, s["vat_rate"])
+            gross_by_rate[s["vat_rate"]] = gross_by_rate.get(s["vat_rate"], 0) + total_h
         computed_items.append(
             ComputedItem(
                 category_id=s["category_id"],
@@ -209,14 +219,14 @@ def compute_receipt(
                 net_halere=net_h,
                 vat_halere=vat_h,
                 custom_name=s["custom_name"],
+                is_outside_vat=is_outside_vat,
             )
         )
-        gross_by_rate[s["vat_rate"]] = gross_by_rate.get(s["vat_rate"], 0) + total_h
 
     vat_summary: list[VatSummaryLine] = []
     net_total = 0
     vat_total = 0
-    total_halere = 0
+    total_halere = outside_vat_total_halere
 
     for rate in sorted(gross_by_rate.keys(), reverse=True):
         gross_h = gross_by_rate[rate]
@@ -239,4 +249,5 @@ def compute_receipt(
         total_halere=total_halere,
         net_total_halere=net_total,
         vat_total_halere=vat_total,
+        outside_vat_total_halere=outside_vat_total_halere,
     )

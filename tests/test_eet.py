@@ -258,3 +258,10 @@ def test_api_eet_endpoints(tmp_path: Path) -> None:
     st = client.get("/api/eet/status")
     assert st.status_code == 200
     assert st.json()["cert"]["eic"] == "CZ00000019"
+
+    # Ověř in-memory cache certifikátu (opakované načtení nevolá znovu load_p12_file)
+    with patch("pokladna.eet.service.load_p12_file", wraps=svc.load_active_cert) as spy_load:
+        c1 = svc.load_active_cert()
+        c2 = svc.load_active_cert()
+        assert c1 is c2
+        assert spy_load.call_count == 0

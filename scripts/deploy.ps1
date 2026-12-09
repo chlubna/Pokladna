@@ -28,6 +28,7 @@ try {
         "static",
         "scripts",
         "deploy",
+        "docs",
         "tests",
         ".agents",
         "AGENTS.md",
@@ -62,6 +63,14 @@ try {
         throw "Rozbaleni archivu na Debianu selhalo (exit code $LASTEXITCODE)."
     }
 
+    if (-not $SkipTests) {
+        Write-Host "==> Spoustim pytest na Debianu (pred restartem sluzby) ..." -ForegroundColor Cyan
+        & ssh -o BatchMode=yes $Target "cd $RemoteDir && /opt/pokladna/venv/bin/python -m pytest -v"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Testy pytest selhaly! Sluzba nebyla restartovana."
+        }
+    }
+
     if (-not $NoRestart) {
         Write-Host "==> Restartuji pokladna.service ..." -ForegroundColor Cyan
         & ssh -o BatchMode=yes $Target "sudo systemctl restart pokladna.service && systemctl is-active pokladna.service"
@@ -70,18 +79,10 @@ try {
         }
     }
 
-    if (-not $SkipTests) {
-        Write-Host "==> Spoustim pytest na Debianu ..." -ForegroundColor Cyan
-        & ssh -o BatchMode=yes $Target "cd $RemoteDir && /opt/pokladna/venv/bin/python -m pytest -v"
-        if ($LASTEXITCODE -ne 0) {
-            throw "Testy pytest selhaly!"
-        }
-    }
-
     if ($CommitMessage) {
         Write-Host "==> Ukladam zmeny do Gitu na Debianu ..." -ForegroundColor Cyan
         $escapedMsg = $CommitMessage.Replace("'", "'`"'`"'")
-        $pushCmd = if ($NoPush) { "" } else { " && (git remote get-url origin >/dev/null 2>&1 && git push origin main || true)" }
+        $pushCmd = if ($NoPush) { "" } else { " && (if git remote get-url origin >/dev/null 2>&1; then git push origin main; fi)" }
         $gitCmd = "cd $RemoteDir && git add -A && (git diff --cached --quiet && echo 'Zadne zmeny ke commitu.' || (git commit -m '$escapedMsg'$pushCmd))"
         & ssh -o BatchMode=yes $Target $gitCmd
         if ($LASTEXITCODE -ne 0) {

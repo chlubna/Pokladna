@@ -27,7 +27,7 @@ const state = {
   pinResolver: null,
   pinBuffer: "",
   // Reporty
-  reportMode: "open_shift",
+  reportMode: "today",
   zKindFilter: "ALL",
   zReportsCache: [],
   emailZReport: null,
@@ -208,8 +208,22 @@ function closeModal(id) {
 
 /* ==================== BOOTSTRAP & CLOCK ==================== */
 
+function localIsoDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 function updateClock() {
   const now = new Date();
+  const todayLocal = localIsoDate(now);
+  if (state.today && todayLocal !== state.today) {
+    const prevDay = state.today;
+    state.today = todayLocal;
+    if ($("#rec-date-from")?.value === prevDay && $("#rec-date-to")?.value === prevDay) {
+      $("#rec-date-from").value = todayLocal;
+      $("#rec-date-to").value = todayLocal;
+    }
+    loadNamedays();
+  }
   const timeStr = now.toLocaleTimeString("cs-CZ", {
     hour: "2-digit",
     minute: "2-digit",
@@ -238,7 +252,7 @@ function updateClock() {
 }
 
 async function loadNamedays() {
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = localIsoDate();
   if (state.namedaysDate === todayIso) return;
   try {
     const data = await api("/api/namedays");
@@ -501,9 +515,9 @@ function computeCartPreview() {
       voucherSoldKc += lineSub;
     } else {
       goodsKc += lineSub;
+      byVat[item.vat_rate] = (byVat[item.vat_rate] || 0) + lineSub;
     }
     lineTotals.push({ lineSub });
-    byVat[item.vat_rate] = (byVat[item.vat_rate] || 0) + lineSub;
   }
 
   if (state.voucherRedeemedKc > goodsKc) {
@@ -577,7 +591,10 @@ function renderCart() {
   const vatParts = Object.keys(calc.byVat)
     .map(Number)
     .sort((a, b) => b - a)
-    .map((r) => (r === 0 ? `Poukaz: ${calc.byVat[r].toLocaleString("cs-CZ")} Kč` : `${r}%: ${calc.byVat[r].toLocaleString("cs-CZ")} Kč`));
+    .map((r) => `${r}%: ${calc.byVat[r].toLocaleString("cs-CZ")} Kč`);
+  if (calc.voucherSoldKc > 0) {
+    vatParts.push(`Poukaz (mimo DPH): ${calc.voucherSoldKc.toLocaleString("cs-CZ")} Kč`);
+  }
   $("#cart-vat-mini").textContent = vatParts.join("  •  ");
 
   $("#cart-total").textContent = `${calc.finalKc.toLocaleString("cs-CZ")} Kč`;
@@ -866,9 +883,10 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
         paymentMethod === "cash" && receipt.cash_change_halere > 0
           ? ` • Vrátit: ${fmtKcWhole(receipt.cash_change_halere)}`
           : "";
+      const errKind = printReceipt ? "chyba tisku" : "chyba otevření šuplíku";
       const printWarn =
         receipt.print_result?.status === "error"
-          ? ` (Pozor: chyba tisku: ${receipt.print_result.error_message})`
+          ? ` (Pozor: ${errKind}: ${receipt.print_result.error_message})`
           : "";
 
       showToast(`Doklad ${receipt.receipt_no} uložen${changeNote}${printWarn}`, {
@@ -938,7 +956,7 @@ function openReceiptPreviewModal(receipt) {
   }
 
   const btnCopy = document.createElement("button");
-  btnCopy.className = "btn-secondary";
+  btnCopy.className = "pos-btn btn-secondary";
   btnCopy.textContent = "Tisk kopie";
   btnCopy.onclick = async () => {
     try {
@@ -985,7 +1003,7 @@ function openReceiptPreviewModal(receipt) {
 
   if (receipt.doc_type === "SALE" && !receipt.is_stornoed) {
     const btnStorno = document.createElement("button");
-    btnStorno.className = "btn-danger";
+    btnStorno.className = "pos-btn btn-danger";
     btnStorno.textContent = "Stornovat doklad";
     btnStorno.onclick = () => {
       closeModal("modal-preview");
@@ -995,7 +1013,7 @@ function openReceiptPreviewModal(receipt) {
   }
 
   const btnClose = document.createElement("button");
-  btnClose.className = "btn-primary";
+  btnClose.className = "pos-btn btn-primary";
   btnClose.textContent = "Zavřít";
   btnClose.onclick = () => closeModal("modal-preview");
   actions.appendChild(btnClose);
@@ -1106,10 +1124,15 @@ async function loadReceipts() {
 
   const data = await api(`/api/receipts?${params.toString()}`);
   const s = data.summary;
+  const vSold = Number(s.voucher_sold_halere || 0);
   const vRed = Number(s.voucher_redeemed_halere || 0);
-  const voucherKpi = vRed !== 0 ? `<div class="kpi-card"><span>Uplatněné poukazy</span><strong>${fmtKcWhole(vRed)}</strong></div>` : "";
+  const goodsH = Number(s.goods_total_halere ?? s.total_halere ?? 0);
+  const voucherKpi =
+    vSold !== 0 || vRed !== 0
+      ? `<div class="kpi-card"><span>Poukazy (prod. / uplat.)</span><strong>${fmtKcWhole(vSold)} / ${fmtKcWhole(vRed)}</strong></div>`
+      : "";
   $("#rec-summary-strip").innerHTML = `
-    <div class="kpi-card"><span>Celkem tržba</span><strong>${fmtKcWhole(s.total_halere)}</strong></div>
+    <div class="kpi-card"><span>Tržba zboží (DPH)</span><strong>${fmtKcWhole(goodsH)}</strong></div>
     <div class="kpi-card"><span>Hotovost</span><strong>${fmtKcWhole(s.cash_halere)}</strong></div>
     <div class="kpi-card"><span>Karta</span><strong>${fmtKcWhole(s.card_halere)}</strong></div>
     ${voucherKpi}
@@ -1170,13 +1193,15 @@ async function loadReports() {
     api("/api/reports/z"),
   ]);
 
+  const vSoldRep = Number(summary.voucher_sold_halere || 0);
   const vRedRep = Number(summary.voucher_redeemed_halere || 0);
+  const goodsRep = Number(summary.goods_total_halere ?? summary.total_halere ?? 0);
   const voucherRepKpi =
-    vRedRep !== 0
-      ? `<div class="kpi-card"><span>Uplatněné poukazy</span><strong>${fmtKcWhole(vRedRep)}</strong></div>`
+    vSoldRep !== 0 || vRedRep !== 0
+      ? `<div class="kpi-card"><span>Poukazy (prod. / uplat.)</span><strong>${fmtKcWhole(vSoldRep)} / ${fmtKcWhole(vRedRep)}</strong></div>`
       : "";
   $("#rep-kpi-grid").innerHTML = `
-    <div class="kpi-card"><span>Tržba (${escapeHtml(summary.period_label)})</span><strong>${fmtKcWhole(summary.total_halere)}</strong></div>
+    <div class="kpi-card"><span>Tržba zboží (${escapeHtml(summary.period_label)})</span><strong>${fmtKcWhole(goodsRep)}</strong></div>
     <div class="kpi-card"><span>Hotovost</span><strong>${fmtKcWhole(summary.cash_halere)}</strong></div>
     <div class="kpi-card"><span>Platební karta</span><strong>${fmtKcWhole(summary.card_halere)}</strong></div>
     ${voucherRepKpi}
@@ -1189,14 +1214,14 @@ async function loadReports() {
         .map(
           (v) => `
           <tr>
-            <td><strong>${v.vat_rate === 0 ? "0 % (mimo DPH)" : `${v.vat_rate} %`}</strong></td>
+            <td><strong>${v.vat_rate} %</strong></td>
             <td class="num">${fmtKcDec(v.net_halere)}</td>
             <td class="num">${fmtKcDec(v.vat_halere)}</td>
             <td class="num">${fmtKcDec(v.gross_halere)}</td>
           </tr>`
         )
         .join("")
-    : `<tr><td colspan="4" style="text-align:center;color:var(--muted);">Zatím bez tržeb</td></tr>`;
+    : `<tr><td colspan="4" style="text-align:center;color:var(--muted);">Zatím bez zdanitelných tržeb</td></tr>`;
 
   const catBody = $("#rep-cat-tbody");
   catBody.innerHTML = summary.category_summary.length
@@ -1205,7 +1230,7 @@ async function loadReports() {
           (c) => `
           <tr>
             <td>${escapeHtml(c.category_name)}</td>
-            <td>${c.vat_rate} %</td>
+            <td>${Number(c.category_id) === VOUCHER_CATEGORY_ID ? "Mimo DPH" : `${c.vat_rate} %`}</td>
             <td class="num">${c.quantity}</td>
             <td class="num">${fmtKcWhole(c.total_halere)}</td>
           </tr>`
@@ -1385,14 +1410,13 @@ async function loadSettingsForm() {
     $("#set-shop-dic").value = s.shop_dic || "";
     $("#set-receipt-footer").value = s.receipt_footer || "";
     $("#set-printer-mode").value = s.printer_mode || "mock";
-    $("#set-printer-device").value = s.printer_device || "/dev/usb/lp0";
+    $("#set-printer-device").value = s.printer_device || "/dev/epson-tm-t88v";
     $("#set-printer-codepage").value = s.printer_codepage || "cp852";
     $("#set-printer-width").value = s.printer_width || 42;
     $("#set-screensaver-min").value = String(s.screensaver_minutes ?? 5);
     $("#set-pin-app").checked = !!s.pin_protect_app;
     $("#set-pin-settings").checked = !!s.pin_protect_settings;
     $("#set-pin-storno").checked = !!s.pin_protect_storno;
-    $("#set-pin-zreport").checked = !!s.pin_protect_zreport;
 
     $("#set-email-1").value = s.report_email_1 || "";
     $("#set-email-2").value = s.report_email_2 || "";
@@ -1481,7 +1505,6 @@ async function saveSettings() {
     pin_protect_app: $("#set-pin-app").checked,
     pin_protect_settings: $("#set-pin-settings").checked,
     pin_protect_storno: $("#set-pin-storno").checked,
-    pin_protect_zreport: $("#set-pin-zreport").checked,
     report_email_1: $("#set-email-1").value.trim(),
     report_email_2: $("#set-email-2").value.trim(),
     stats_email_enabled: $("#set-stats-email-enabled").checked,
@@ -1624,6 +1647,7 @@ function wireEvents() {
   };
   $$(".cnum-btn[data-ckey]").forEach((b) => {
     b.onclick = () => {
+      playClickSound(640, 0.02);
       const k = b.dataset.ckey;
       if (k === "BACK") state.cashTenderedStr = state.cashTenderedStr.slice(0, -1);
       else if (state.cashTenderedStr.length < 7) state.cashTenderedStr += k;
@@ -1659,6 +1683,7 @@ function wireEvents() {
   };
   $$(".cnum-btn[data-vkey]").forEach((b) => {
     b.onclick = () => {
+      playClickSound(640, 0.02);
       const k = b.dataset.vkey;
       if (k === "BACK") {
         state.voucherModalInputStr = state.voucherModalInputStr.slice(0, -1);
@@ -1829,25 +1854,28 @@ function wireEvents() {
     window.location.href = `/api/export/csv?${params.toString()}`;
   };
 
-  $("#btn-create-z").onclick = async () => {
-    if (!confirm("Vytvořit denní Z-uzávěrku a uzavřít aktuální směnu?")) return;
-    let pin = state.unlockedPin;
-    if (state.settings.pin_protect_zreport) {
-      pin = await askPin("PIN pro Z-uzávěrku");
-      if (!pin) return;
-    }
-    try {
-      const z = await api("/api/reports/z", {
-        method: "POST",
-        headers: pin ? { "X-POS-PIN": pin } : {},
-      });
-      showToast(`Z-uzávěrka ${z.report_no} vytvořena`);
-      openSimplePreviewModal(`Denní Z-uzávěrka ${z.report_no}`, z.preview_text);
-      loadReports();
-    } catch (err) {
-      showToast(err.message, { error: true });
-    }
-  };
+  const btnCreateZ = $("#btn-create-z");
+  if (btnCreateZ) {
+    btnCreateZ.onclick = async () => {
+      if (!confirm("Vytvořit denní Z-uzávěrku a uzavřít aktuální směnu?")) return;
+      let pin = state.unlockedPin;
+      if (state.settings.pin_protect_zreport) {
+        pin = await askPin("PIN pro Z-uzávěrku");
+        if (!pin) return;
+      }
+      try {
+        const z = await api("/api/reports/z", {
+          method: "POST",
+          headers: pin ? { "X-POS-PIN": pin } : {},
+        });
+        showToast(`Z-uzávěrka ${z.report_no} vytvořena`);
+        openSimplePreviewModal(`Denní Z-uzávěrka ${z.report_no}`, z.preview_text);
+        loadReports();
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    };
+  }
 
   // Nastavení
   $("#btn-unlock-settings").onclick = openSettingsView;
@@ -2003,7 +2031,12 @@ function wireEvents() {
   };
 
   // PIN pad & zavírání modálů
-  $$(".pin-btn").forEach((b) => (b.onclick = () => handlePinKey(b.dataset.pkey)));
+  $$(".pin-btn").forEach((b) => {
+    b.onclick = () => {
+      playClickSound(600, 0.02);
+      handlePinKey(b.dataset.pkey);
+    };
+  });
   $$("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.dataset.close)));
 
   const outboxBadge = $("#outbox-badge");

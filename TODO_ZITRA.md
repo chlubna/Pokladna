@@ -17,6 +17,9 @@
 - [ ] Před 1. 1. 2027 zapnout v Nastavení odesílání EET 2.0 (`eet_enabled=1`).
 
 ## Budoucí nápady / rozšíření
+- [ ] **Obousměrná integrace platebního terminálu Ingenico Desk/3200 (Fio banka, protokol IFSF):**
+  - Automatické předání částky po LAN (TCP/IP klient–server), sjednocená účtenka z Epsonky bez duplicitního lístku z terminálu, stavový automat `CREATED → PENDING → APPROVED / DECLINED / CANCELLED / UNVERIFIED` s recovery dotazem a raw audit logem.
+  - Kompletní zadání viz `docs/ingenico-ifsf-zadani.md`.
 - [ ] **Jednoduchý online objednávkový systém kytic (web + modul v POS):**
   - Lehký vlastní web (cca 10 druhů kytic, každá 3–5 parametrů: velikost, barva, vzkaz, cena) na free cloudu (např. Cloudflare Pages/Workers), aby fungoval i při vypnutém PC v obchodě.
   - Výběr *Vyzvednutí na prodejně* vs. *Rozvoz* (pásmový ceník podle obcí v okolí Nové Paky) + časové sloty s minimálním předstihem a možností zavřít plný slot.

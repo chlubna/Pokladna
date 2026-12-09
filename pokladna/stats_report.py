@@ -128,13 +128,16 @@ def render_stats_email(
     preview_tag = " (náhled)" if is_preview else ""
     subject = f"{shop_name} – {heading}{preview_tag}"
 
-    total_h = int(stats["total_halere"])
+    total_h = int(stats.get("goods_total_halere", stats["total_halere"]))
     cash_h = int(stats["cash_halere"])
     card_h = int(stats["card_halere"])
-    cash_pct = round((cash_h / total_h) * 100.0, 1) if total_h > 0 else 0.0
-    card_pct = round((card_h / total_h) * 100.0, 1) if total_h > 0 else 0.0
-    prev_total = int(prev_stats["total_halere"]) if (prev_stats and prev_stats.get("doc_count", 0) > 0) else None
-    yoy_total = int(yoy_stats["total_halere"]) if (yoy_stats and yoy_stats.get("doc_count", 0) > 0) else None
+    received_h = int(stats.get("received_total_halere", cash_h + card_h))
+    v_sold_h = int(stats.get("voucher_sold_halere", 0) or 0)
+    v_red_h = int(stats.get("voucher_redeemed_halere", 0) or 0)
+    cash_pct = round((cash_h / received_h) * 100.0, 1) if received_h > 0 else 0.0
+    card_pct = round((card_h / received_h) * 100.0, 1) if received_h > 0 else 0.0
+    prev_total = int(prev_stats.get("goods_total_halere", prev_stats["total_halere"])) if (prev_stats and prev_stats.get("doc_count", 0) > 0) else None
+    yoy_total = int(yoy_stats.get("goods_total_halere", yoy_stats["total_halere"])) if (yoy_stats and yoy_stats.get("doc_count", 0) > 0) else None
 
     # ---- TEXTOVÁ VERZE (fallback) ----
     txt: list[str] = [
@@ -142,8 +145,10 @@ def render_stats_email(
         f"{heading}{preview_tag}",
         f"Období: {_fmt_cz_date(stats['date_from'])} – {_fmt_cz_date(stats['date_to'])}",
         "=" * 48,
-        f"Celková tržba s DPH: {fmt_kc_whole(total_h)}{_fmt_delta_text(total_h, prev_total, prev_label)}",
+        f"Tržba za zboží (DPH): {fmt_kc_whole(total_h)}{_fmt_delta_text(total_h, prev_total, prev_label)}",
     ]
+    if v_sold_h != 0 or v_red_h != 0:
+        txt.append(f"Poukazy (mimo DPH):  prodáno {fmt_kc_whole(v_sold_h)} / uplatněno {fmt_kc_whole(v_red_h)}")
     if kind == "monthly" and yoy_total:
         txt.append(f"Meziroční srovnání:  {_fmt_delta_text(total_h, yoy_total, 'oproti loni').strip()}")
     txt.extend(
@@ -353,9 +358,10 @@ def render_stats_email(
       <tr>
         <td width="50%" valign="top" style="padding:0 6px 10px 0;">
           <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;">Celková tržba s DPH</div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;">Tržba za zboží s DPH</div>
             <div style="font-size:24px;font-weight:900;color:#047857;margin-top:4px;">{fmt_kc_whole(total_h)}</div>
             <div>{delta_badges}</div>
+            {f'<div style="font-size:12px;color:#1e40af;margin-top:5px;">Poukazy (mimo DPH): prodáno <strong>{fmt_kc_whole(v_sold_h)}</strong> · uplatněno <strong>{fmt_kc_whole(v_red_h)}</strong></div>' if (v_sold_h != 0 or v_red_h != 0) else ''}
           </div>
         </td>
         <td width="50%" valign="top" style="padding:0 0 10px 6px;">
@@ -369,14 +375,14 @@ def render_stats_email(
       <tr>
         <td width="50%" valign="top" style="padding:0 6px 0 0;">
           <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;">Hotově vs. Kartou</div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;">Přijaté platby (Hotově vs. Kartou)</div>
             <div style="font-size:13px;margin-top:6px;color:#0f172a;">
               Hotově: <strong>{fmt_kc_whole(cash_h)}</strong> <span style="color:#64748b;">({cash_pct:.1f} %, {stats['cash_count']}×)</span>
             </div>
             <div style="font-size:13px;margin-top:3px;color:#0f172a;">
               Kartou: <strong>{fmt_kc_whole(card_h)}</strong> <span style="color:#64748b;">({card_pct:.1f} %, {stats['card_count']}×)</span>
             </div>
-            <div style="background:#6366f1;border-radius:5px;height:8px;overflow:hidden;margin-top:8px;">
+            <div style="background:{'#6366f1' if card_h > 0 else '#e2e8f0'};border-radius:5px;height:8px;overflow:hidden;margin-top:8px;">
               <div style="background:#10b981;height:8px;width:{cash_pct:.1f}%;"></div>
             </div>
           </div>

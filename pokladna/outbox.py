@@ -9,7 +9,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .config import EET_DIR
 from .db import Database, now_timestamps
+from .locks import try_file_lock
 from .mailer import get_recipients, send_email_smtp
 
 EMAIL_BACKOFF_SECONDS = (30, 120, 300, 900, 1800)
@@ -103,9 +105,17 @@ def send_or_enqueue_email(
     return {"sent": False, "queued": True, "outbox_id": row["id"], "recipients": recipients}
 
 
-def sync_gdrive_backups(db: Database, backups_dir: Path | None = None) -> dict[str, Any]:
-    """Synchronizuje lokální zálohy na Google Drive (rclone) a zaznamená stav do DB settings."""
+def sync_gdrive_backups(db: Database, backups_dir: Path | None = None, eet_dir: Path | None = None) -> dict[str, Any]:
+    """Synchronizuje lokální zálohy DB (.db.gz / .db) i EET certifikáty (.p12) na Google Drive (rclone)."""
+    with try_file_lock(db.db_path.parent / ".gdrive_sync.lock") as got_flock:
+        if not got_flock:
+            return {"ok": True, "skipped": True, "reason": "sync_busy"}
+        return _sync_gdrive_backups_locked(db, backups_dir=backups_dir, eet_dir=eet_dir)
+
+
+def _sync_gdrive_backups_locked(db: Database, backups_dir: Path | None = None, eet_dir: Path | None = None) -> dict[str, Any]:
     target_dir = Path(backups_dir) if backups_dir is not None else db.backup_dir
+    cert_dir = Path(eet_dir) if eet_dir is not None else EET_DIR
     rclone_bin = shutil.which("rclone")
     if not rclone_bin:
         return {"ok": True, "skipped": True, "reason": "rclone_not_installed"}
@@ -131,6 +141,8 @@ def sync_gdrive_backups(db: Database, backups_dir: Path | None = None) -> dict[s
                 str(target_dir),
                 RCLONE_REMOTE,
                 "--include",
+                "pokladna_*.db.gz",
+                "--include",
                 "pokladna_*.db",
             ],
             capture_output=True,
@@ -144,7 +156,26 @@ def sync_gdrive_backups(db: Database, backups_dir: Path | None = None) -> dict[s
         err = (copy_res.stderr or copy_res.stdout or f"rclone exit {copy_res.returncode}").strip()
         return _record_gdrive_failure(db, err)
 
-    # Úklid starších záloh na Drive (neblokuje úspěch samotného uploadu)
+    # Off-site záloha šifrovaných EET 2.0 certifikátů (.p12) včetně automaticky obnovených verzí
+    if cert_dir.exists():
+        try:
+            subprocess.run(
+                [
+                    rclone_bin,
+                    "copy",
+                    str(cert_dir),
+                    f"{RCLONE_REMOTE}/eet",
+                    "--include",
+                    "*.p12",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except Exception:
+            pass
+
+    # Úklid starších záloh DB na Drive (jen soubory pokladna_*, nesahá na podsložku eet/)
     try:
         subprocess.run(
             [
@@ -152,6 +183,10 @@ def sync_gdrive_backups(db: Database, backups_dir: Path | None = None) -> dict[s
                 "delete",
                 "--min-age",
                 f"{RCLONE_RETENTION_DAYS}d",
+                "--include",
+                "pokladna_*.db.gz",
+                "--include",
+                "pokladna_*.db",
                 RCLONE_REMOTE,
             ],
             capture_output=True,

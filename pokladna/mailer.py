@@ -56,6 +56,8 @@ def build_receipts_csv_bytes(rows: list[dict[str, Any]]) -> bytes:
             if c_paid != 0:
                 return "Poukaz + Hotovost"
             return "Poukaz + Karta"
+        if r["payment_method"] == "bank_transfer":
+            return "Převod / QR"
         return "Hotovost" if r["payment_method"] == "cash" else "Karta"
 
     for r in rows:

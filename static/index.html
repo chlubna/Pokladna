@@ -215,8 +215,7 @@
       <section id="view-reports" class="view panel-view">
         <div class="toolbar">
           <div class="toolbar-group">
-            <button class="btn-chip active" data-rep-mode="open_shift">Aktuální směna (X)</button>
-            <button class="btn-chip" data-rep-mode="today">Dnes</button>
+            <button class="btn-chip active" data-rep-mode="today">Dnes (X)</button>
             <button class="btn-chip" data-rep-mode="month">Tento měsíc</button>
             <button class="btn-chip" data-rep-mode="custom">Vlastní období</button>
             <input type="date" id="rep-date-from" class="input-compact hidden" />
@@ -226,7 +225,6 @@
           <div class="toolbar-group">
             <button id="btn-print-x" class="pos-btn btn-secondary-sm">Tisk / Náhled X</button>
             <button id="btn-export-rep-csv" class="pos-btn btn-secondary-sm">Export CSV</button>
-            <button id="btn-create-z" class="pos-btn btn-primary-sm">Denní Z-uzávěrka</button>
           </div>
         </div>
 
@@ -354,7 +352,6 @@
               <label class="toggle-item"><input type="checkbox" id="set-pin-app" /> Vyžadovat PIN pro vstup do pokladny (nová relace)</label>
               <label class="toggle-item"><input type="checkbox" id="set-pin-storno" /> Vyžadovat PIN pro Storno dokladu</label>
               <label class="toggle-item"><input type="checkbox" id="set-pin-settings" /> Vyžadovat PIN pro Nastavení</label>
-              <label class="toggle-item"><input type="checkbox" id="set-pin-zreport" /> Vyžadovat PIN pro Z-uzávěrku</label>
             </div>
             <div class="pin-change-box">
               <div class="form-grid">
@@ -378,8 +375,8 @@
               <label class="toggle-item"><input type="checkbox" id="set-stats-email-enabled" /> Posílat měsíční (1. den v měsíci) a roční (1. 1.) statistiky na E-mail 1 (majitelka)</label>
             </div>
             <div class="form-grid">
-              <label>E-mail 1 (majitelka – statistiky)<input id="set-email-1" type="email" placeholder="majitel@domena.cz" /></label>
-              <label>E-mail 2 (účetní – uzávěrky)<input id="set-email-2" type="email" placeholder="ucetni@domena.cz" /></label>
+              <label>E-mail 1 (majitelka – uzávěrky, statistiky, EET)<input id="set-email-1" type="email" placeholder="majitel@domena.cz" /></label>
+              <label>E-mail 2 (účetní – měsíční uzávěrky)<input id="set-email-2" type="email" placeholder="ucetni@domena.cz" /></label>
               <label>SMTP server<input id="set-smtp-host" type="text" placeholder="smtp.gmail.com / smtp.seznam.cz" /></label>
               <label>SMTP port<input id="set-smtp-port" type="number" min="1" max="65535" placeholder="465" /></label>
               <label>SMTP uživatel (e-mail)<input id="set-smtp-user" type="text" placeholder="odesilatel@gmail.com" /></label>
