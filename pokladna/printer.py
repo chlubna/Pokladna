@@ -248,7 +248,9 @@ def format_report_text(
     if id_parts:
         lines.append(_center("  ".join(id_parts), width))
     lines.append(sep)
-    lines.append(_lr("Vystaveno:", datetime.now(LOCAL_TZ).strftime("%d.%m.%Y %H:%M:%S"), width))
+    issued_at = summary.get("created_at_local")
+    issued_str = fmt_dt_local(issued_at) if issued_at else datetime.now(LOCAL_TZ).strftime("%d.%m.%Y %H:%M:%S")
+    lines.append(_lr("Vystaveno:", issued_str, width))
     if period_label:
         lines.append(_lr("Období:", period_label, width))
     lines.append(sep)

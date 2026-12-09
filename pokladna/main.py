@@ -498,6 +498,7 @@ def create_app(
             summary=z,
             shop=settings,
             report_no=z["report_no"],
+            period_label=z.get("period_key") or "",
             width=settings["printer_width"],
         )
         pr = printer_svc.print_text(preview, settings, open_drawer=False)

@@ -633,3 +633,30 @@ def test_security_namedays_bank_transfer_and_gzip_backup(tmp_path: Path):
         assert r_bad.status_code == 403
     r_locked = tc.post("/api/pin/verify", json={"pin": "1234"})
     assert r_locked.status_code == 429
+
+
+def test_z_report_uses_original_created_at_timestamp():
+    from pokladna.printer import format_report_text
+
+    summary = {
+        "created_at_local": "2026-11-01T00:05:12+01:00",
+        "sale_count": 3,
+        "storno_count": 0,
+        "cash_halere": 50000,
+        "card_halere": 0,
+        "total_halere": 50000,
+        "goods_total_halere": 50000,
+        "vat_summary": [],
+        "category_summary": [],
+    }
+    text = format_report_text(
+        title="Měsíční Z-uzávěrka",
+        summary=summary,
+        shop={"shop_name": "Květinka"},
+        report_no="ZM-2026-10",
+        period_label="2026-10",
+        width=42,
+    )
+    assert "01.11.2026 00:05:12" in text
+    assert "Vystaveno:" in text
+
