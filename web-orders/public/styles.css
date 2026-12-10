@@ -1,20 +1,24 @@
 :root {
-  --bg: #faf8f5;
-  --surface: #ffffff;
-  --surface-soft: #f4f1ec;
-  --ink: #1e2923;
-  --muted: #5f6f66;
-  --border: #e5dfd5;
-  --accent: #255f45;
-  --accent-hover: #1c4b36;
-  --accent-soft: #e9f3ee;
-  --rose: #b85d6b;
-  --shadow: 0 10px 30px rgba(30, 41, 35, 0.06);
+  --bg: #f9f5ec;
+  --surface: #fffdf9;
+  --surface-soft: #f3ede1;
+  --ink: #1d2b24;
+  --muted: #5a675f;
+  --border: #e4dac7;
+  --accent: #1d4a38;
+  --accent-hover: #143628;
+  --accent-soft: #ebf3ee;
+  --gold: #c8a464;
+  --gold-light: #e7cfa0;
+  --gold-soft: rgba(200, 164, 100, 0.22);
+  --crimson: #8f3542;
+  --shadow: 0 12px 34px rgba(24, 42, 33, 0.065);
   --radius: 18px;
 }
 
 * {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html, body {
@@ -22,109 +26,251 @@ html, body {
   padding: 0;
   background: var(--bg);
   color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  line-height: 1.5;
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+/* Téměř neviditelný secesní květinový podtisk po stranách */
+.bg-botanical {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: min(240px, 26vw);
+  color: #5b6e61;
+  opacity: 0.075;
+  pointer-events: none;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+}
+
+.bg-botanical svg {
+  width: 100%;
+  height: auto;
+  max-height: 92vh;
+}
+
+.bg-botanical-left {
+  left: -14px;
+}
+
+.bg-botanical-right {
+  right: -14px;
+  transform: scaleX(-1);
 }
 
 .page-wrap {
-  max-width: 920px;
+  position: relative;
+  z-index: 1;
+  max-width: 900px;
   margin: 0 auto;
-  padding: 24px 16px 48px;
+  padding: 20px 16px 48px;
 }
 
+/* =========================================================
+   SECESNÍ HLAVIČKA (STYL AMÉLIE Z MONTMARTRU)
+   ========================================================= */
 .hero {
-  margin-bottom: 24px;
+  margin-bottom: 22px;
 }
 
-.hero-top {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 14px;
+.hero-crest {
+  position: relative;
+  border-radius: 22px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 68% 78% at 50% 50%, rgba(15, 36, 28, 0.78) 0%, rgba(16, 37, 29, 0.56) 56%, rgba(14, 32, 25, 0.44) 100%),
+    url("/images/hero-bg.jpg") center / cover no-repeat,
+    #152f25;
+  padding: 16px;
+  box-shadow: 0 18px 44px rgba(17, 36, 28, 0.22), inset 0 1px 0 rgba(231, 207, 160, 0.28);
+  color: #f9f3e6;
 }
 
-.brand-pill,
-.hours-pill {
+.crest-frame {
+  position: relative;
+  border: 1px solid rgba(226, 198, 145, 0.48);
+  border-radius: 14px;
+  padding: 26px 24px 22px;
+  text-align: center;
+  background: radial-gradient(ellipse at center, rgba(16, 39, 30, 0.34) 0%, rgba(16, 39, 30, 0.06) 72%);
+}
+
+.crest-frame::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px solid rgba(226, 198, 145, 0.22);
+  border-radius: 10px;
+  pointer-events: none;
+}
+
+.crest-corner {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  color: var(--gold-light);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.corner-tl { top: 8px; left: 8px; }
+.corner-tr { top: 8px; right: 8px; transform: scaleX(-1); }
+.corner-bl { bottom: 8px; left: 8px; transform: scaleY(-1); }
+.corner-br { bottom: 8px; right: 8px; transform: scale(-1); }
+
+.crest-kicker {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 13px;
+  justify-content: center;
+  gap: 10px;
+  font-family: "Cinzel", Georgia, serif;
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--gold-light);
+  margin-bottom: 4px;
+}
+
+.kicker-line {
+  width: 26px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(231, 207, 160, 0.8), transparent);
+}
+
+.brand-title {
+  margin: 0;
+  font-family: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  font-style: italic;
   font-weight: 600;
+  font-size: clamp(46px, 8.5vw, 72px);
+  line-height: 1.02;
+  letter-spacing: 0.015em;
+  color: #fcf7ec;
+  text-shadow: 0 3px 18px rgba(8, 20, 15, 0.55), 0 1px 0 rgba(216, 182, 118, 0.35);
 }
 
-.brand-pill {
-  background: var(--accent-soft);
+.brand-address {
+  margin-top: 6px;
+  font-family: "Cinzel", Georgia, serif;
+  font-size: clamp(12px, 2.2vw, 15px);
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold-light);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+}
+
+.crest-flourish {
+  display: block;
+  width: min(210px, 68%);
+  height: auto;
+  margin: 12px auto 10px;
+  color: var(--gold-light);
+  opacity: 0.85;
+}
+
+.crest-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  font-size: 12.5px;
+  color: rgba(247, 239, 224, 0.88);
+  letter-spacing: 0.02em;
+}
+
+.meta-dot {
+  color: var(--gold);
+}
+
+.beta-tag {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(231, 207, 160, 0.38);
+  background: rgba(16, 39, 30, 0.48);
+  color: var(--gold-light);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+/* Lákavý úvod pod hlavičkou – elegantní, ne příliš velký */
+.hero-intro {
+  text-align: center;
+  padding: 20px 12px 16px;
+  max-width: 660px;
+  margin: 0 auto;
+}
+
+.hero-tagline {
+  margin: 0 0 8px;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-style: italic;
+  font-weight: 600;
+  font-size: clamp(22px, 3.6vw, 28px);
+  line-height: 1.22;
   color: var(--accent);
-}
-
-.hours-pill {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--muted);
-}
-
-.hero h1 {
-  margin: 0 0 10px;
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(26px, 4.4vw, 38px);
-  line-height: 1.18;
-  font-weight: 700;
-  color: var(--ink);
+  letter-spacing: 0.01em;
 }
 
 .hero-lead {
-  margin: 0 0 18px;
+  margin: 0;
   color: var(--muted);
-  font-size: 16px;
-  max-width: 74ch;
+  font-size: 14.5px;
+  line-height: 1.62;
 }
 
+.hero-lead strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Status banner */
 .status-banner {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 13px 16px;
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--surface);
+  box-shadow: 0 4px 16px rgba(24, 42, 33, 0.04);
 }
 
 .status-dot {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   margin-top: 5px;
   flex: 0 0 auto;
 }
 
 .status-calm {
-  background: #edf9f2;
-  border-color: #bde6cd;
+  background: #eff9f3;
+  border-color: #bfe4cd;
 }
-.status-calm .status-dot { background: #16a34a; box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.18); }
+.status-calm .status-dot { background: #16a34a; box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.16); }
 
 .status-normal {
-  background: #fefce8;
-  border-color: #f4df9a;
+  background: #fefbf0;
+  border-color: #eddba4;
 }
-.status-normal .status-dot { background: #d97706; box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.18); }
+.status-normal .status-dot { background: #d97706; box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.16); }
 
 .status-peak {
-  background: #fef2f2;
-  border-color: #fecaca;
+  background: #fdf3f4;
+  border-color: #f3c4ca;
 }
-.status-peak .status-dot { background: #dc2626; box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.18); }
+.status-peak .status-dot { background: #dc2626; box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.16); }
 
 .status-closed {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
+  background: #f5f3ef;
+  border-color: #d9d1c3;
 }
-.status-closed .status-dot { background: #475569; box-shadow: 0 0 0 4px rgba(71, 85, 105, 0.18); }
+.status-closed .status-dot { background: #5a675f; box-shadow: 0 0 0 4px rgba(90, 103, 95, 0.16); }
 
 .status-text {
   display: flex;
@@ -133,21 +279,26 @@ html, body {
 }
 
 .status-text strong {
-  font-size: 15px;
+  font-size: 14.5px;
+  color: var(--ink);
 }
 
 .status-text span {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 
+/* =========================================================
+   KARTY KROKŮ
+   ========================================================= */
 .card {
-  background: var(--surface);
+  background: rgba(255, 253, 249, 0.94);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 24px;
   margin-bottom: 18px;
   box-shadow: var(--shadow);
+  backdrop-filter: blur(2px);
 }
 
 .step-head {
@@ -162,32 +313,39 @@ html, body {
   height: 32px;
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
-  font-weight: 700;
-  font-size: 15px;
+  color: #fcf7ec;
+  border: 1.5px solid var(--gold);
+  font-family: "Cinzel", Georgia, serif;
+  font-weight: 600;
+  font-size: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
   margin-top: 2px;
+  box-shadow: 0 3px 8px rgba(29, 74, 56, 0.18);
 }
 
 .step-head h2 {
   margin: 0 0 4px;
-  font-size: 20px;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--ink);
 }
 
 .step-note {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--muted);
 }
 
 .sub-label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
   color: var(--muted);
   margin-bottom: 10px;
 }
@@ -205,23 +363,24 @@ html, body {
   text-align: left;
   padding: 0;
   border-radius: 16px;
-  border: 2px solid var(--border);
+  border: 1.5px solid var(--border);
   background: var(--surface);
   overflow: hidden;
   cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  touch-action: manipulation;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   color: inherit;
   font: inherit;
 }
 
 .bouquet-card:hover {
   transform: translateY(-2px);
-  border-color: #a9c4b6;
+  border-color: var(--gold);
 }
 
 .bouquet-card.selected {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(37, 95, 69, 0.14);
+  box-shadow: 0 0 0 3px rgba(29, 74, 56, 0.14);
 }
 
 .bouquet-img-wrap {
@@ -242,10 +401,11 @@ html, body {
   position: absolute;
   bottom: 8px;
   left: 8px;
-  background: rgba(30, 41, 35, 0.72);
-  color: #fff;
-  font-size: 11px;
+  background: rgba(21, 47, 37, 0.78);
+  color: #f9f3e6;
+  font-size: 10.5px;
   font-weight: 600;
+  letter-spacing: 0.02em;
   padding: 3px 8px;
   border-radius: 999px;
   backdrop-filter: blur(4px);
@@ -257,13 +417,18 @@ html, body {
 
 .bouquet-body strong {
   display: block;
-  font-size: 16px;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
   margin-bottom: 4px;
+  color: var(--ink);
 }
 
 .bouquet-body p {
   margin: 0;
-  font-size: 13px;
+  font-size: 12.8px;
+  line-height: 1.45;
   color: var(--muted);
 }
 
@@ -279,23 +444,25 @@ html, body {
   flex-direction: column;
   gap: 4px;
   text-align: left;
-  padding: 14px 15px;
+  padding: 13px 14px;
   border-radius: 14px;
-  border: 2px solid var(--border);
+  border: 1.5px solid var(--border);
   background: var(--surface);
   cursor: pointer;
+  touch-action: manipulation;
   color: inherit;
   font: inherit;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
 }
 
 .choice-tile:hover {
-  border-color: #a9c4b6;
+  border-color: var(--gold);
 }
 
 .choice-tile.selected {
   border-color: var(--accent);
   background: var(--accent-soft);
+  box-shadow: 0 0 0 2px rgba(29, 74, 56, 0.1);
 }
 
 .choice-top {
@@ -303,16 +470,18 @@ html, body {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+  font-size: 14.5px;
 }
 
 .choice-price {
-  font-weight: 800;
+  font-weight: 700;
   color: var(--accent);
-  font-size: 17px;
+  font-size: 16px;
+  white-space: nowrap;
 }
 
 .choice-meta {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
@@ -341,18 +510,24 @@ html, body {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  padding: 14px 16px;
+  padding: 13px 15px;
   border-radius: 14px;
-  border: 2px solid var(--border);
+  border: 1.5px solid var(--border);
   background: var(--surface);
   cursor: pointer;
+  touch-action: manipulation;
   color: inherit;
   font: inherit;
   text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.seg-btn strong {
+  font-size: 14.5px;
 }
 
 .seg-btn span {
-  font-size: 13px;
+  font-size: 12.8px;
   color: var(--muted);
 }
 
@@ -387,7 +562,7 @@ html, body {
 }
 
 .field span {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -396,13 +571,19 @@ html, body {
 .field select,
 .field textarea {
   width: 100%;
-  padding: 11px 13px;
+  min-height: 44px;
+  padding: 10px 13px;
   border-radius: 12px;
   border: 1.5px solid var(--border);
   background: #fff;
   font: inherit;
-  font-size: 15px;
+  font-size: 16px; /* Zabrání auto-zoomu na iOS Safari */
   color: var(--ink);
+}
+
+.field textarea {
+  min-height: 86px;
+  resize: vertical;
 }
 
 .field input:focus,
@@ -410,7 +591,7 @@ html, body {
 .field textarea:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(37, 95, 69, 0.14);
+  box-shadow: 0 0 0 3px rgba(29, 74, 56, 0.14);
 }
 
 .hp-field {
@@ -427,7 +608,7 @@ html, body {
   justify-content: space-between;
   gap: 16px;
   margin-top: 20px;
-  padding: 16px 18px;
+  padding: 15px 18px;
   border-radius: 14px;
   background: var(--surface-soft);
   border: 1px solid var(--border);
@@ -435,11 +616,11 @@ html, body {
 
 .summary-title {
   font-weight: 700;
-  font-size: 15.5px;
+  font-size: 15px;
 }
 
 .summary-sub {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 
@@ -450,14 +631,17 @@ html, body {
 
 .summary-price span {
   display: block;
-  font-size: 12px;
+  font-size: 11px;
   text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--muted);
   font-weight: 700;
 }
 
 .summary-price strong {
-  font-size: 26px;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 30px;
+  line-height: 1.05;
   color: var(--accent);
 }
 
@@ -476,19 +660,27 @@ html, body {
   width: 100%;
   margin-top: 16px;
   padding: 15px 20px;
-  border: none;
+  border: 1px solid rgba(231, 207, 160, 0.35);
   border-radius: 14px;
-  background: var(--accent);
-  color: #fff;
+  background: linear-gradient(180deg, #21543f 0%, #173d2e 100%);
+  color: #fcf7ec;
   font: inherit;
-  font-size: 17px;
+  font-size: 16.5px;
   font-weight: 700;
+  letter-spacing: 0.01em;
   cursor: pointer;
-  transition: background 0.15s ease, transform 0.1s ease;
+  touch-action: manipulation;
+  box-shadow: 0 8px 22px rgba(23, 61, 46, 0.24);
+  transition: transform 0.12s ease, box-shadow 0.15s ease, filter 0.15s ease;
 }
 
 .btn-submit:hover:not(:disabled) {
-  background: var(--accent-hover);
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.btn-submit:active:not(:disabled) {
+  transform: translateY(0);
 }
 
 .btn-submit:disabled {
@@ -498,7 +690,7 @@ html, body {
 
 .gdpr-note {
   margin: 10px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--muted);
   text-align: center;
 }
@@ -516,7 +708,7 @@ html, body {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 13.5px;
   margin-bottom: 12px;
 }
 
@@ -524,13 +716,13 @@ html, body {
   display: inline-block;
   padding: 2px 12px;
   border-radius: 10px;
-  background: var(--ink);
-  color: #fff;
+  background: var(--accent);
+  color: #fcf7ec;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .success-lead {
-  font-size: 16px;
+  font-size: 15.5px;
   color: var(--ink);
   max-width: 60ch;
   margin: 10px auto 20px;
@@ -544,7 +736,7 @@ html, body {
   border-radius: 14px;
   background: var(--surface-soft);
   border: 1px solid var(--border);
-  font-size: 14.5px;
+  font-size: 14px;
 }
 
 .ok-row {
@@ -562,14 +754,14 @@ html, body {
 }
 
 .success-mail-note {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--muted);
   max-width: 56ch;
   margin: 0 auto 22px;
 }
 
 .btn-secondary {
-  padding: 12px 20px;
+  padding: 12px 22px;
   border-radius: 12px;
   border: 1.5px solid var(--border);
   background: #fff;
@@ -582,34 +774,208 @@ html, body {
 .footer {
   text-align: center;
   color: var(--muted);
-  font-size: 13px;
-  margin-top: 12px;
+  font-size: 12.5px;
+  margin-top: 16px;
+}
+
+.footer-brand {
+  font-family: "Cinzel", Georgia, serif;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 2px;
 }
 
 .hidden {
   display: none !important;
 }
 
+/* =========================================================
+   MOBILNÍ OPTIMALIZACE (TELEFONY)
+   ========================================================= */
 @media (max-width: 740px) {
-  .bouquet-grid,
+  .bg-botanical {
+    width: 140px;
+    opacity: 0.045;
+  }
+
+  .page-wrap {
+    padding: 12px 12px 36px;
+  }
+
+  .hero {
+    margin-bottom: 16px;
+  }
+
+  .hero-crest {
+    border-radius: 18px;
+    padding: 10px;
+    background:
+      radial-gradient(ellipse 84% 82% at 50% 50%, rgba(15, 36, 28, 0.84) 0%, rgba(15, 36, 28, 0.64) 65%, rgba(14, 32, 25, 0.52) 100%),
+      url("/images/hero-bg.jpg") center / cover no-repeat,
+      #152f25;
+  }
+
+  .crest-frame {
+    padding: 20px 14px 16px;
+    border-radius: 12px;
+  }
+
+  .crest-corner {
+    width: 30px;
+    height: 30px;
+  }
+
+  .crest-kicker {
+    font-size: 9.5px;
+    letter-spacing: 0.16em;
+    gap: 7px;
+  }
+
+  .kicker-line {
+    width: 16px;
+  }
+
+  .brand-title {
+    font-size: clamp(42px, 13vw, 56px);
+  }
+
+  .brand-address {
+    font-size: 11.5px;
+    letter-spacing: 0.16em;
+  }
+
+  .crest-flourish {
+    width: 156px;
+    margin: 9px auto 8px;
+  }
+
+  .crest-meta {
+    font-size: 11.5px;
+    gap: 4px 8px;
+  }
+
+  .hero-intro {
+    padding: 14px 6px 12px;
+  }
+
+  .hero-tagline {
+    font-size: 21px;
+    margin-bottom: 6px;
+  }
+
+  .hero-lead {
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+
+  .status-banner {
+    padding: 11px 13px;
+    gap: 10px;
+  }
+
+  .status-text strong {
+    font-size: 13.8px;
+  }
+
+  .status-text span {
+    font-size: 12.5px;
+  }
+
+  .card {
+    padding: 16px 14px;
+    margin-bottom: 14px;
+    border-radius: 16px;
+  }
+
+  .step-head {
+    gap: 11px;
+    margin-bottom: 14px;
+  }
+
+  .step-num {
+    width: 28px;
+    height: 28px;
+    font-size: 13px;
+  }
+
+  .step-head h2 {
+    font-size: 22px;
+  }
+
+  /* Na mobilu jsou 3 vazby jako kompaktní horizontální karty – přehledné na 1 obrazovku */
+  .bouquet-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .bouquet-card {
+    flex-direction: row;
+    align-items: stretch;
+    border-radius: 14px;
+  }
+
+  .bouquet-img-wrap {
+    width: 108px;
+    min-width: 108px;
+    aspect-ratio: 1 / 1;
+  }
+
+  .vzor-tag {
+    bottom: 5px;
+    left: 5px;
+    font-size: 9.5px;
+    padding: 2px 6px;
+  }
+
+  .bouquet-body {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .bouquet-body strong {
+    font-size: 18px;
+    margin-bottom: 3px;
+  }
+
+  .bouquet-body p {
+    font-size: 12.2px;
+    line-height: 1.38;
+  }
+
   .choice-grid,
   .zone-grid,
   .delivery-toggle,
   .form-row-2,
   .form-row-3 {
     grid-template-columns: 1fr;
+    gap: 9px;
   }
 
-  .card {
-    padding: 18px 16px;
+  .choice-tile,
+  .seg-btn {
+    padding: 12px 13px;
   }
 
   .summary-bar {
     flex-direction: column;
     align-items: flex-start;
+    gap: 8px;
+    padding: 14px;
   }
 
   .summary-price {
     text-align: left;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .btn-submit {
+    padding: 14px 18px;
+    font-size: 16px;
   }
 }

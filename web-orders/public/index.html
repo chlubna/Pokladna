@@ -2,23 +2,129 @@
 <html lang="cs">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Květinářství – Online objednávka vazby (Beta)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#152f25" />
+  <title>Květinka · Nová Paka, Tyršova 44 – Online objednávka vazby</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- Jemný téměř neviditelný secesní květinový motiv po stranách pozadí -->
+  <div class="bg-botanical bg-botanical-left" aria-hidden="true">
+    <svg viewBox="0 0 260 760" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M-10 740 C 55 640, 22 520, 92 415 C 145 335, 76 230, 128 128 C 154 78, 198 44, 232 18" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+      <path d="M36 620 C 98 602, 136 560, 162 505" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M72 455 C 132 452, 178 418, 206 368" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M98 288 C 150 262, 186 218, 202 162" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+      <!-- Stylizované secesní lístky a poupata -->
+      <path d="M162 505 C 148 485, 162 462, 182 466 C 188 486, 176 502, 162 505 Z" stroke="currentColor" stroke-width="1.1"/>
+      <path d="M126 568 C 110 546, 122 522, 144 528 C 150 548, 140 564, 126 568 Z" stroke="currentColor" stroke-width="1"/>
+      <path d="M206 368 C 194 342, 214 316, 234 328 C 238 350, 224 366, 206 368 Z" stroke="currentColor" stroke-width="1.1"/>
+      <path d="M158 424 C 142 406, 152 384, 172 388 C 178 406, 170 420, 158 424 Z" stroke="currentColor" stroke-width="1"/>
+      <path d="M202 162 C 186 138, 202 108, 224 118 C 230 140, 218 158, 202 162 Z" stroke="currentColor" stroke-width="1.1"/>
+      <!-- Secesní růže v horní části -->
+      <circle cx="128" cy="128" r="24" stroke="currentColor" stroke-width="1.1"/>
+      <path d="M116 126 C 120 112, 138 112, 140 126 C 142 138, 124 142, 118 132 C 115 124, 126 118, 132 124" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M104 128 C 90 118, 92 98, 110 100" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>
+      <path d="M152 128 C 166 138, 162 158, 144 154" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>
+      <!-- Spodní květ -->
+      <circle cx="92" cy="415" r="19" stroke="currentColor" stroke-width="1"/>
+      <path d="M83 414 C 86 403, 100 403, 102 414 C 103 423, 89 426, 85 418" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>
+      <!-- Jemné úponky -->
+      <path d="M62 528 C 34 504, 18 468, 36 446 C 48 432, 62 444, 54 456" stroke="currentColor" stroke-width="0.9" stroke-linecap="round"/>
+      <path d="M112 204 C 82 184, 70 150, 88 132" stroke="currentColor" stroke-width="0.9" stroke-linecap="round"/>
+    </svg>
+  </div>
+
+  <div class="bg-botanical bg-botanical-right" aria-hidden="true">
+    <svg viewBox="0 0 260 760" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M-10 740 C 55 640, 22 520, 92 415 C 145 335, 76 230, 128 128 C 154 78, 198 44, 232 18" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+      <path d="M36 620 C 98 602, 136 560, 162 505" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M72 455 C 132 452, 178 418, 206 368" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M98 288 C 150 262, 186 218, 202 162" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M162 505 C 148 485, 162 462, 182 466 C 188 486, 176 502, 162 505 Z" stroke="currentColor" stroke-width="1.1"/>
+      <path d="M206 368 C 194 342, 214 316, 234 328 C 238 350, 224 366, 206 368 Z" stroke="currentColor" stroke-width="1.1"/>
+      <path d="M202 162 C 186 138, 202 108, 224 118 C 230 140, 218 158, 202 162 Z" stroke="currentColor" stroke-width="1.1"/>
+      <circle cx="128" cy="128" r="24" stroke="currentColor" stroke-width="1.1"/>
+      <path d="M116 126 C 120 112, 138 112, 140 126 C 142 138, 124 142, 118 132 C 115 124, 126 118, 132 124" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+      <circle cx="92" cy="415" r="19" stroke="currentColor" stroke-width="1"/>
+      <path d="M83 414 C 86 403, 100 403, 102 414 C 103 423, 89 426, 85 418" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>
+      <path d="M62 528 C 34 504, 18 468, 36 446 C 48 432, 62 444, 54 456" stroke="currentColor" stroke-width="0.9" stroke-linecap="round"/>
+    </svg>
+  </div>
+
   <div class="page-wrap">
     <header class="hero">
-      <div class="hero-top">
-        <span class="brand-pill">🌸 Květinářství · Online objednávka (Beta)</span>
-        <span class="hours-pill">Otevřeno: Po–Pá 8–17 · So 8–11</span>
+      <!-- Secesní pařížský vývěsní štít (styl Amélie z Montmartru) -->
+      <div class="hero-crest">
+        <div class="crest-frame">
+          <!-- 4 secesní rohové ornamenty -->
+          <svg class="crest-corner corner-tl" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M4 60 V22 C4 12, 12 4, 22 4 H60" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M11 48 V24 C11 16, 16 11, 24 11 H48" stroke="currentColor" stroke-width="0.9" opacity="0.7"/>
+            <path d="M14 14 C 24 14, 28 22, 20 26 C 14 29, 10 22, 16 18" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+            <circle cx="8" cy="8" r="2" fill="currentColor"/>
+          </svg>
+          <svg class="crest-corner corner-tr" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M4 60 V22 C4 12, 12 4, 22 4 H60" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M11 48 V24 C11 16, 16 11, 24 11 H48" stroke="currentColor" stroke-width="0.9" opacity="0.7"/>
+            <path d="M14 14 C 24 14, 28 22, 20 26 C 14 29, 10 22, 16 18" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+            <circle cx="8" cy="8" r="2" fill="currentColor"/>
+          </svg>
+          <svg class="crest-corner corner-bl" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M4 60 V22 C4 12, 12 4, 22 4 H60" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M11 48 V24 C11 16, 16 11, 24 11 H48" stroke="currentColor" stroke-width="0.9" opacity="0.7"/>
+            <path d="M14 14 C 24 14, 28 22, 20 26 C 14 29, 10 22, 16 18" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+            <circle cx="8" cy="8" r="2" fill="currentColor"/>
+          </svg>
+          <svg class="crest-corner corner-br" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M4 60 V22 C4 12, 12 4, 22 4 H60" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M11 48 V24 C11 16, 16 11, 24 11 H48" stroke="currentColor" stroke-width="0.9" opacity="0.7"/>
+            <path d="M14 14 C 24 14, 28 22, 20 26 C 14 29, 10 22, 16 18" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+            <circle cx="8" cy="8" r="2" fill="currentColor"/>
+          </svg>
+
+          <div class="crest-kicker">
+            <span class="kicker-line"></span>
+            <span>Květinářství · Ruční vazby</span>
+            <span class="kicker-line"></span>
+          </div>
+
+          <h1 class="brand-title">Květinka</h1>
+
+          <div class="brand-address">Nová Paka · Tyršova 44</div>
+
+          <!-- Secesní květinový ornament -->
+          <svg class="crest-flourish" viewBox="0 0 220 24" fill="none" aria-hidden="true">
+            <path d="M6 12 H78 C88 12, 92 4, 100 4 C106 4, 108 10, 110 12 C112 10, 114 4, 120 4 C128 4, 132 12, 142 12 H214" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+            <path d="M92 14 C98 20, 106 18, 110 12 C114 18, 122 20, 128 14" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>
+            <circle cx="110" cy="12" r="2.6" fill="currentColor"/>
+            <circle cx="72" cy="12" r="1.4" fill="currentColor" opacity="0.75"/>
+            <circle cx="148" cy="12" r="1.4" fill="currentColor" opacity="0.75"/>
+          </svg>
+
+          <div class="crest-meta">
+            <span>Otevřeno Po–Pá 8–17 · So 8–11</span>
+            <span class="meta-dot" aria-hidden="true">•</span>
+            <span class="beta-tag">Online objednávka · Beta</span>
+          </div>
+        </div>
       </div>
-      <h1>Objednejte si čerstvou ruční vazbu na míru</h1>
-      <p class="hero-lead">
-        Toto <strong>není klasický e-shop</strong>, ale přímé spojení do našeho květinářství.
-        Po odeslání vaši poptávku během otevírací doby osobně zkontrolujeme, potvrdíme
-        a v případě potřeby s vámi doladíme podrobnosti.
-      </p>
+
+      <!-- Jemný lákavý úvod pod hlavičkou -->
+      <div class="hero-intro">
+        <p class="hero-tagline">Objednejte si čerstvou ruční vazbu na míru</p>
+        <p class="hero-lead">
+          Toto <strong>není klasický e-shop</strong>, ale přímé spojení do našeho květinářství.
+          Po odeslání vaši poptávku během otevírací doby osobně zkontrolujeme, potvrdíme
+          a v případě potřeby s vámi doladíme podrobnosti.
+        </p>
+      </div>
 
       <div id="status-banner" class="status-banner status-normal" aria-live="polite">
         <span class="status-dot" aria-hidden="true"></span>
@@ -72,14 +178,14 @@
             <span class="step-num">3</span>
             <div>
               <h2>Předání a termín</h2>
-              <p class="step-note">Vyzvednutí na prodejně je zdarma. U rozvozu uvádíme zatím vzorová pásma pro testování.</p>
+              <p class="step-note">Vyzvednutí na prodejně v Tyršově 44 je zdarma. U rozvozu uvádíme zatím vzorová pásma pro testování.</p>
             </div>
           </div>
 
           <div class="delivery-toggle" role="radiogroup" aria-label="Způsob předání">
             <button type="button" class="seg-btn active" data-delivery="pickup">
               <strong>🏪 Osobní vyzvednutí na prodejně</strong>
-              <span>Zdarma</span>
+              <span>Tyršova 44, Nová Paka · Zdarma</span>
             </button>
             <button type="button" class="seg-btn" data-delivery="delivery">
               <strong>🚗 Rozvoz (vzorová pásma)</strong>
@@ -191,7 +297,8 @@
     </main>
 
     <footer class="footer">
-      <span>Květinářství · Testovací beta verze online objednávek</span>
+      <div class="footer-brand">Květinka · Nová Paka, Tyršova 44</div>
+      <span>Online objednávka ručních vazeb (testovací beta verze)</span>
     </footer>
   </div>
 
