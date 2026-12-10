@@ -31,6 +31,7 @@ try {
         "docs",
         "tests",
         "web-orders",
+        "wrangler.jsonc",
         ".agents",
         "AGENTS.md",
         "TODO_ZITRA.md",
