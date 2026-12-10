@@ -435,89 +435,44 @@
   <!-- Toast oznámení -->
   <div id="toast-container" class="toast-container"></div>
 
-  <!-- MODAL: Platba hotově + kalkulačka vrácení (PoC barvy + 2sloupcové rozložení) -->
+  <!-- MODAL: Platba hotově (zjednodušený – bez výpočtu vrácení) -->
   <div id="modal-cash" class="modal hidden">
-    <div class="modal-card modal-cash-card modal-emerald-frame">
+    <div class="modal-card modal-card-pay modal-emerald-frame">
       <div class="modal-head modal-head-emerald">
-        <h3>💵 PLATBA HOTOVĚ – VÝPOČET VRÁCENÍ</h3>
+        <h3>💵 PLATBA HOTOVĚ</h3>
         <button class="pos-btn modal-close-dark" data-close="modal-cash">✕</button>
       </div>
       <div class="modal-body-pad">
-        <div class="cash-summary">
-          <div class="cash-stat">
-            <span>K úhradě</span>
-            <strong id="cash-due">0 Kč</strong>
-          </div>
-          <div class="cash-stat cash-stat-dark">
-            <span>Přijato</span>
-            <strong id="cash-tendered">0 Kč</strong>
-          </div>
-          <div class="cash-stat cash-stat-change">
-            <span>Vrátit</span>
-            <strong id="cash-change">0 Kč</strong>
-          </div>
+        <button id="btn-cash-voucher" class="pos-btn btn-voucher-apply btn-voucher-apply-wide" type="button">
+          <span class="voucher-apply-title">💵 <span id="cash-voucher-btn-label">Uplatnit poukaz</span></span>
+        </button>
+        <div class="cash-due-box">
+          <span id="cash-due-label">K úhradě hotově</span>
+          <strong id="cash-due-big">0 Kč</strong>
+          <small id="cash-due-sub" class="due-sub hidden"></small>
         </div>
-
-        <div class="cash-modal-body">
-          <div class="cash-modal-left">
-            <div class="cash-quick-bills">
-              <button class="pos-btn bill-btn" data-bill="100">100 Kč</button>
-              <button class="pos-btn bill-btn" data-bill="200">200 Kč</button>
-              <button class="pos-btn bill-btn" data-bill="500">500 Kč</button>
-              <button class="pos-btn bill-btn" data-bill="1000">1 000 Kč</button>
-              <button class="pos-btn bill-btn" data-bill="2000">2 000 Kč</button>
-              <button class="pos-btn bill-btn bill-add" data-add="50">+50</button>
-              <button class="pos-btn bill-btn bill-add" data-add="100">+100</button>
-              <button class="pos-btn bill-btn bill-clear" id="btn-cash-clear">Smazat</button>
-            </div>
-
-            <div class="cash-numpad">
-              <button class="pos-btn cnum-btn" data-ckey="7">7</button>
-              <button class="pos-btn cnum-btn" data-ckey="8">8</button>
-              <button class="pos-btn cnum-btn" data-ckey="9">9</button>
-              <button class="pos-btn cnum-btn" data-ckey="4">4</button>
-              <button class="pos-btn cnum-btn" data-ckey="5">5</button>
-              <button class="pos-btn cnum-btn" data-ckey="6">6</button>
-              <button class="pos-btn cnum-btn" data-ckey="1">1</button>
-              <button class="pos-btn cnum-btn" data-ckey="2">2</button>
-              <button class="pos-btn cnum-btn" data-ckey="3">3</button>
-              <button class="pos-btn cnum-btn cnum-zero" data-ckey="0">0</button>
-              <button class="pos-btn cnum-btn" data-ckey="BACK">⌫</button>
-            </div>
-          </div>
-
-          <div class="cash-modal-right">
-            <button id="btn-cash-voucher" class="pos-btn btn-voucher-apply" type="button">
-              <span class="voucher-apply-title">💵 <span id="cash-voucher-btn-label">Uplatnit poukaz</span></span>
-            </button>
-            <div class="cash-due-info">
-              <span id="cash-due-label">K úhradě</span>
-              <strong id="cash-due-big">0 Kč</strong>
-              <small id="cash-due-sub" class="due-sub hidden"></small>
-            </div>
-            <div class="pay-split-actions">
-              <button id="btn-cash-confirm-print" class="pos-btn btn-primary btn-cash-confirm-tall">
-                <svg class="btn-svg-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="6 9 6 2 18 2 18 9"></polyline>
-                  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-                  <rect x="6" y="14" width="12" height="8"></rect>
-                </svg>
-                <span>S TISKEM</span>
-                <small id="cash-print-sub">účtenka + šuplík</small>
-              </button>
-              <button id="btn-cash-confirm-noprint" class="pos-btn btn-noprint-cash btn-cash-confirm-tall">
-                <svg class="btn-svg-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="6 9 6 2 18 2 18 9"></polyline>
-                  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-                  <rect x="6" y="14" width="12" height="8"></rect>
-                  <line x1="2" y1="2" x2="22" y2="22" stroke-width="2.6"></line>
-                </svg>
-                <span>BEZ TISKU</span>
-                <small id="cash-noprint-sub">jen šuplík</small>
-              </button>
-            </div>
-          </div>
+        <div class="card-pay-actions">
+          <button id="btn-cash-confirm-print" class="pos-btn btn-primary btn-cash-confirm-tall">
+            <svg class="btn-svg-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+            </svg>
+            <span>S TISKEM</span>
+            <small id="cash-print-sub">účtenka + šuplík</small>
+          </button>
+          <button id="btn-cash-confirm-noprint" class="pos-btn btn-noprint-cash btn-cash-confirm-tall">
+            <svg class="btn-svg-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+              <line x1="2" y1="2" x2="22" y2="22" stroke-width="2.6"></line>
+            </svg>
+            <span>BEZ TISKU</span>
+            <small id="cash-noprint-sub">jen šuplík</small>
+          </button>
         </div>
+        <button class="pos-btn btn-secondary btn-card-cancel-wide" data-close="modal-cash">Zrušit</button>
       </div>
     </div>
   </div>
@@ -565,52 +520,77 @@
     </div>
   </div>
 
-  <!-- MODAL: Uplatnění dárkového poukazu -->
+  <!-- MODAL: Uplatnění dárkového poukazu (2 kroky: rychlé nominály -> ruční zadání) -->
   <div id="modal-voucher" class="modal hidden">
     <div class="modal-card modal-voucher-card">
       <div class="modal-head modal-head-voucher">
-        <h3>💵 UPLATNIT POUKAZ</h3>
+        <h3 id="voucher-modal-title">💵 UPLATNIT POUKAZ</h3>
         <button class="pos-btn modal-close-dark" data-close="modal-voucher">✕</button>
       </div>
       <div class="modal-body-pad">
-        <div class="voucher-summary-row">
-          <div class="cash-stat">
+        <!-- Krok 1: výběr nominálu -->
+        <div id="voucher-step-quick">
+          <div class="cash-stat voucher-max-banner">
             <span>Zboží v košíku (max.)</span>
-            <strong id="voucher-max-due">0 Kč</strong>
+            <strong id="voucher-max-due-quick">0 Kč</strong>
           </div>
-          <div class="cash-stat cash-stat-dark">
-            <span>Hodnota poukazu</span>
-            <strong id="voucher-input-display">0 Kč</strong>
+
+          <div class="voucher-nominal-grid">
+            <button class="pos-btn voucher-nom-btn" data-vquick="100" type="button">100 Kč</button>
+            <button class="pos-btn voucher-nom-btn" data-vquick="200" type="button">200 Kč</button>
+            <button class="pos-btn voucher-nom-btn" data-vquick="300" type="button">300 Kč</button>
+            <button class="pos-btn voucher-nom-btn" data-vquick="500" type="button">500 Kč</button>
+            <button class="pos-btn voucher-nom-btn" data-vquick="1000" type="button">1 000 Kč</button>
+            <button class="pos-btn voucher-nom-btn" data-vquick="2000" type="button">2 000 Kč</button>
+          </div>
+
+          <button id="btn-voucher-manual-open" class="pos-btn btn-voucher-manual-open" type="button">
+            ⌨️ Zadat výši poukazu ručně
+          </button>
+
+          <div class="modal-actions voucher-quick-actions">
+            <button id="btn-voucher-clear" class="pos-btn btn-danger hidden" type="button">Zrušit poukaz</button>
+            <button class="pos-btn btn-secondary" data-close="modal-voucher" type="button">Zpět</button>
           </div>
         </div>
-        <div id="voucher-cap-warn" class="warn-banner hidden"></div>
 
-        <div class="voucher-quick-row">
-          <button class="pos-btn bill-btn" data-vquick="200" type="button">200 Kč</button>
-          <button class="pos-btn bill-btn" data-vquick="300" type="button">300 Kč</button>
-          <button class="pos-btn bill-btn" data-vquick="500" type="button">500 Kč</button>
-          <button class="pos-btn bill-btn" data-vquick="1000" type="button">1 000 Kč</button>
-          <button class="pos-btn bill-btn bill-add" id="btn-voucher-full" type="button">Celá částka</button>
-          <button class="pos-btn bill-btn bill-clear" id="btn-voucher-clear" type="button">Zrušit poukaz</button>
-        </div>
+        <!-- Krok 2: ruční zadání částky -->
+        <div id="voucher-step-manual" class="hidden">
+          <div class="voucher-summary-row">
+            <div class="cash-stat">
+              <span>Zboží v košíku (max.)</span>
+              <strong id="voucher-max-due">0 Kč</strong>
+            </div>
+            <div class="cash-stat cash-stat-dark">
+              <span>Hodnota poukazu</span>
+              <strong id="voucher-input-display">0 Kč</strong>
+            </div>
+          </div>
+          <div id="voucher-cap-warn" class="warn-banner hidden"></div>
 
-        <div class="cash-numpad">
-          <button class="pos-btn cnum-btn" data-vkey="7" type="button">7</button>
-          <button class="pos-btn cnum-btn" data-vkey="8" type="button">8</button>
-          <button class="pos-btn cnum-btn" data-vkey="9" type="button">9</button>
-          <button class="pos-btn cnum-btn" data-vkey="4" type="button">4</button>
-          <button class="pos-btn cnum-btn" data-vkey="5" type="button">5</button>
-          <button class="pos-btn cnum-btn" data-vkey="6" type="button">6</button>
-          <button class="pos-btn cnum-btn" data-vkey="1" type="button">1</button>
-          <button class="pos-btn cnum-btn" data-vkey="2" type="button">2</button>
-          <button class="pos-btn cnum-btn" data-vkey="3" type="button">3</button>
-          <button class="pos-btn cnum-btn cnum-zero" data-vkey="0" type="button">0</button>
-          <button class="pos-btn cnum-btn" data-vkey="BACK" type="button">⌫</button>
-        </div>
+          <div class="voucher-manual-tools">
+            <button class="pos-btn bill-btn bill-add" id="btn-voucher-full" type="button">Celá částka</button>
+            <button class="pos-btn bill-btn bill-clear" id="btn-voucher-manual-clear" type="button">Vymazat</button>
+          </div>
 
-        <div class="modal-actions">
-          <button class="pos-btn btn-secondary" data-close="modal-voucher" type="button">Zpět</button>
-          <button id="btn-voucher-apply-confirm" class="pos-btn btn-primary" type="button">Použít poukaz</button>
+          <div class="cash-numpad">
+            <button class="pos-btn cnum-btn" data-vkey="7" type="button">7</button>
+            <button class="pos-btn cnum-btn" data-vkey="8" type="button">8</button>
+            <button class="pos-btn cnum-btn" data-vkey="9" type="button">9</button>
+            <button class="pos-btn cnum-btn" data-vkey="4" type="button">4</button>
+            <button class="pos-btn cnum-btn" data-vkey="5" type="button">5</button>
+            <button class="pos-btn cnum-btn" data-vkey="6" type="button">6</button>
+            <button class="pos-btn cnum-btn" data-vkey="1" type="button">1</button>
+            <button class="pos-btn cnum-btn" data-vkey="2" type="button">2</button>
+            <button class="pos-btn cnum-btn" data-vkey="3" type="button">3</button>
+            <button class="pos-btn cnum-btn cnum-zero" data-vkey="0" type="button">0</button>
+            <button class="pos-btn cnum-btn" data-vkey="BACK" type="button">⌫</button>
+          </div>
+
+          <div class="modal-actions">
+            <button id="btn-voucher-manual-back" class="pos-btn btn-secondary" type="button">← Zpět</button>
+            <button id="btn-voucher-apply-confirm" class="pos-btn btn-primary" type="button">Použít poukaz</button>
+          </div>
         </div>
       </div>
     </div>

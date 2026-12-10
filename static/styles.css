@@ -1452,6 +1452,92 @@ html, body {
   margin-bottom: 10px;
 }
 
+.cash-due-box {
+  background: #ecfdf5;
+  border: 2px solid #6ee7b7;
+  border-radius: 14px;
+  padding: 16px;
+  margin-bottom: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.cash-due-box span {
+  display: block;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--emerald-800);
+}
+
+.cash-due-box strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 38px;
+  font-weight: 900;
+  color: var(--emerald-700);
+  font-variant-numeric: tabular-nums;
+}
+
+.voucher-max-banner {
+  text-align: center;
+  margin-bottom: 12px;
+}
+
+.voucher-nominal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.voucher-nom-btn {
+  border: 2px solid #93c5fd;
+  border-bottom: 4px solid var(--blue-600);
+  background: #eff6ff;
+  color: #1e3a8a;
+  min-height: 68px;
+  padding: 12px 8px;
+  border-radius: 14px;
+  font-size: 20px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.voucher-nom-btn:active {
+  background: #dbeafe;
+}
+
+.btn-voucher-manual-open {
+  width: 100%;
+  padding: 15px 14px;
+  border-radius: 14px;
+  border: 2px solid #cbd5e1;
+  border-bottom: 4px solid #94a3b8;
+  background: #f8fafc;
+  color: var(--slate-900);
+  font-size: 17px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.voucher-quick-actions {
+  justify-content: space-between;
+}
+
+.voucher-quick-actions .btn-secondary {
+  margin-left: auto;
+}
+
+.voucher-manual-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
 .voucher-quick-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1473,8 +1559,9 @@ html, body {
 
 .btn-cash-confirm-tall {
   width: 100%;
-  padding: 16px 10px;
-  font-size: 17px;
+  min-height: 108px;
+  padding: 16px 12px;
+  font-size: 18px;
   font-weight: 900;
   border-radius: 15px;
   line-height: 1.25;

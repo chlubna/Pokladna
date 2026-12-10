@@ -18,10 +18,10 @@ const state = {
   pendingSalePromise: null,
   isSubmittingStorno: false,
   isSubmittingZ: false,
-  // Cash & Voucher modal
-  cashTenderedStr: "",
+  // Voucher modal
   voucherModalInputStr: "",
   voucherModalSource: null,
+  voucherModalStep: "quick",
   // PIN session cache pro Nastavení
   unlockedPin: null,
   pinResolver: null,
@@ -44,6 +44,7 @@ const state = {
   mobileCartOpen: false,
   eetStatus: null,
   outboxStatus: null,
+  batteryStatus: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -265,6 +266,7 @@ function updateClock() {
     ) {
       ssEl.classList.add("is-dimmed");
     }
+    refreshBatteryStatus();
     moveScreensaverContent();
   }
 }
@@ -313,6 +315,7 @@ function showScreensaver() {
   updateClock();
   loadNamedays();
   refreshEetStatus();
+  refreshBatteryStatus();
   state.screensaverStartedAt = Date.now();
   state.screensaverActive = true;
   ssEl.classList.remove("hidden");
@@ -734,7 +737,6 @@ function setPayButtonsDisabled(disabled) {
 
 function openCashModal() {
   if (state.isSubmittingSale || state.cart.length === 0) return;
-  state.cashTenderedStr = "";
   setPayButtonsDisabled(false);
   renderCashModal();
   $("#modal-cash").classList.remove("hidden");
@@ -743,7 +745,6 @@ function openCashModal() {
 function renderCashModal() {
   const { finalKc, goodsKc, voucherAppliedKc, dueKc } = computeCartPreview();
   const dueText = `${dueKc.toLocaleString("cs-CZ")} Kč`;
-  $("#cash-due").textContent = dueText;
   $("#cash-due-big").textContent = dueText;
 
   const vBtn = $("#btn-cash-voucher");
@@ -768,7 +769,7 @@ function renderCashModal() {
       if (lblEl) lblEl.textContent = dueKc > 0 ? "Doplatek hotově" : "Doplatek (uhrazeno poukazem)";
     } else {
       subEl.classList.add("hidden");
-      if (lblEl) lblEl.textContent = "K úhradě";
+      if (lblEl) lblEl.textContent = "K úhradě hotově";
     }
   }
 
@@ -784,18 +785,8 @@ function renderCashModal() {
     }
   }
 
-  const tendered = parseInt(state.cashTenderedStr || "0", 10);
-  const change = tendered - dueKc;
-  $("#cash-tendered").textContent = `${tendered.toLocaleString("cs-CZ")} Kč`;
-  $("#cash-change").textContent =
-    dueKc === 0 || tendered === 0
-      ? "0 Kč"
-      : change >= 0
-      ? `${change.toLocaleString("cs-CZ")} Kč`
-      : `chybí ${Math.abs(change).toLocaleString("cs-CZ")} Kč`;
-  const blockConfirm = state.isSubmittingSale || (dueKc > 0 && tendered > 0 && tendered < dueKc);
-  $("#btn-cash-confirm-print").disabled = blockConfirm;
-  $("#btn-cash-confirm-noprint").disabled = blockConfirm;
+  $("#btn-cash-confirm-print").disabled = state.isSubmittingSale;
+  $("#btn-cash-confirm-noprint").disabled = state.isSubmittingSale;
 }
 
 function renderCardModal() {
@@ -837,6 +828,20 @@ function renderCardModal() {
   }
 }
 
+function setVoucherStep(step) {
+  state.voucherModalStep = step;
+  const quickEl = $("#voucher-step-quick");
+  const manualEl = $("#voucher-step-manual");
+  const titleEl = $("#voucher-modal-title");
+  const isManual = step === "manual";
+  if (quickEl) quickEl.classList.toggle("hidden", isManual);
+  if (manualEl) manualEl.classList.toggle("hidden", !isManual);
+  if (titleEl) {
+    titleEl.textContent = isManual ? "⌨️ ZADAT VÝŠI POUKAZU" : "💵 UPLATNIT POUKAZ";
+  }
+  renderVoucherModal();
+}
+
 function openVoucherModal(source) {
   const { goodsKc } = computeCartPreview();
   if (goodsKc <= 0) {
@@ -845,15 +850,21 @@ function openVoucherModal(source) {
   }
   state.voucherModalSource = source;
   state.voucherModalInputStr = state.voucherRedeemedKc > 0 ? String(state.voucherRedeemedKc) : "";
-  renderVoucherModal();
+  setVoucherStep("quick");
   $("#modal-voucher").classList.remove("hidden");
 }
 
 function renderVoucherModal() {
   const { finalKc, goodsKc } = computeCartPreview();
+  const maxText = `${goodsKc.toLocaleString("cs-CZ")} Kč`;
+  const quickMax = $("#voucher-max-due-quick");
+  if (quickMax) quickMax.textContent = maxText;
+  const clearBtn = $("#btn-voucher-clear");
+  if (clearBtn) clearBtn.classList.toggle("hidden", state.voucherRedeemedKc <= 0);
+
   const entered = parseInt(state.voucherModalInputStr || "0", 10);
   const applied = Math.min(entered, goodsKc);
-  $("#voucher-max-due").textContent = `${goodsKc.toLocaleString("cs-CZ")} Kč`;
+  $("#voucher-max-due").textContent = maxText;
   $("#voucher-input-display").textContent = `${entered.toLocaleString("cs-CZ")} Kč`;
 
   const warnEl = $("#voucher-cap-warn");
@@ -868,17 +879,26 @@ function renderVoucherModal() {
   }
 }
 
-function confirmVoucherModal() {
+function applyVoucherAmount(enteredKc, showCapToast = false) {
   const { goodsKc } = computeCartPreview();
-  const entered = parseInt(state.voucherModalInputStr || "0", 10);
-  state.voucherRedeemedKc = Math.max(0, Math.min(entered, goodsKc));
-  state.cashTenderedStr = "";
+  const applied = Math.max(0, Math.min(enteredKc, goodsKc));
+  state.voucherRedeemedKc = applied;
   closeModal("modal-voucher");
   if (state.voucherModalSource === "cash") {
     renderCashModal();
   } else if (state.voucherModalSource === "card") {
     renderCardModal();
   }
+  if (showCapToast && enteredKc > goodsKc) {
+    showToast(
+      `Poukaz ${enteredKc.toLocaleString("cs-CZ")} Kč pokryl celý nákup (${applied.toLocaleString("cs-CZ")} Kč), na poukaz se nevrací.`
+    );
+  }
+}
+
+function confirmVoucherModal() {
+  const entered = parseInt(state.voucherModalInputStr || "0", 10);
+  applyVoucherAmount(entered, false);
 }
 
 async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = true) {
@@ -1691,49 +1711,35 @@ function wireEvents() {
     toggleMobileCartDrawer(false);
     openCashModal();
   };
-  $$(".bill-btn[data-bill]").forEach((b) => {
-    b.onclick = () => {
-      state.cashTenderedStr = b.dataset.bill;
-      renderCashModal();
-    };
-  });
-  $$(".bill-btn[data-add]").forEach((b) => {
-    b.onclick = () => {
-      const cur = parseInt(state.cashTenderedStr || "0", 10);
-      state.cashTenderedStr = String(cur + parseInt(b.dataset.add, 10));
-      renderCashModal();
-    };
-  });
-  $("#btn-cash-clear").onclick = () => {
-    state.cashTenderedStr = "";
-    renderCashModal();
-  };
-  $$(".cnum-btn[data-ckey]").forEach((b) => {
-    b.onclick = () => {
-      playClickSound(640, 0.02);
-      const k = b.dataset.ckey;
-      if (k === "BACK") state.cashTenderedStr = state.cashTenderedStr.slice(0, -1);
-      else if (state.cashTenderedStr.length < 7) state.cashTenderedStr += k;
-      renderCashModal();
-    };
-  });
   const triggerCashConfirm = (withPrint) => {
     const { dueKc } = computeCartPreview();
-    const tendered = parseInt(state.cashTenderedStr || "0", 10);
-    submitSale("cash", dueKc === 0 ? null : tendered > 0 ? tendered : dueKc, withPrint);
+    submitSale("cash", dueKc === 0 ? null : dueKc, withPrint);
   };
   $("#btn-cash-confirm-print").onclick = () => triggerCashConfirm(true);
   $("#btn-cash-confirm-noprint").onclick = () => triggerCashConfirm(false);
 
-  // Uplatnění poukazu (otevíráno z modálu Hotově i Kartou)
+  // Uplatnění poukazu (otevíráno z modálu Hotově i Kartou – 2 kroky)
   $("#btn-cash-voucher").onclick = () => openVoucherModal("cash");
   $("#btn-card-voucher").onclick = () => openVoucherModal("card");
-  $$(".bill-btn[data-vquick]").forEach((b) => {
+  $$(".voucher-nom-btn[data-vquick]").forEach((b) => {
     b.onclick = () => {
-      state.voucherModalInputStr = b.dataset.vquick;
-      renderVoucherModal();
+      playClickSound(680, 0.025);
+      const val = parseInt(b.dataset.vquick, 10) || 0;
+      applyVoucherAmount(val, true);
     };
   });
+  $("#btn-voucher-manual-open").onclick = () => {
+    playClickSound(640, 0.02);
+    setVoucherStep("manual");
+  };
+  $("#btn-voucher-manual-back").onclick = () => {
+    playClickSound(600, 0.02);
+    setVoucherStep("quick");
+  };
+  $("#btn-voucher-manual-clear").onclick = () => {
+    state.voucherModalInputStr = "";
+    renderVoucherModal();
+  };
   $("#btn-voucher-full").onclick = () => {
     const { goodsKc } = computeCartPreview();
     state.voucherModalInputStr = String(goodsKc);
@@ -1741,8 +1747,7 @@ function wireEvents() {
   };
   $("#btn-voucher-clear").onclick = () => {
     state.voucherModalInputStr = "";
-    state.voucherRedeemedKc = 0;
-    confirmVoucherModal();
+    applyVoucherAmount(0, false);
   };
   $$(".cnum-btn[data-vkey]").forEach((b) => {
     b.onclick = () => {
@@ -2286,6 +2291,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   applyUiMode();
   wireEvents();
   updateClock();
+  refreshBatteryStatus();
   setInterval(updateClock, 15000);
   setInterval(refreshEetStatus, 30000);
   try {
@@ -2305,6 +2311,55 @@ async function refreshEetStatus() {
   } catch (_) {}
 }
 
+let batteryManagerPromise = null;
+
+async function refreshBatteryStatus() {
+  try {
+    // 1. Fully Kiosk Browser (spolehlivé i na HTTP bez HTTPS)
+    if (typeof window.fully !== "undefined" && typeof window.fully.getBatteryLevel === "function") {
+      const lvl = Number(window.fully.getBatteryLevel());
+      if (Number.isFinite(lvl) && lvl >= 0 && lvl <= 100) {
+        let charging = false;
+        if (typeof window.fully.isPlugged === "function") {
+          charging = !!window.fully.isPlugged();
+        }
+        state.batteryStatus = { level: Math.round(lvl), charging, source: "fully" };
+        renderScreensaverAlerts();
+        return;
+      }
+    }
+    // 2. Fallback: Web Battery Status API (mobil / notebook, kde prohlížeč API dovolí)
+    if (navigator.getBattery && typeof navigator.getBattery === "function") {
+      if (!batteryManagerPromise) {
+        batteryManagerPromise = navigator
+          .getBattery()
+          .then((bat) => {
+            const sync = () => {
+              const lvl = Math.round((bat.level ?? 1) * 100);
+              state.batteryStatus = { level: lvl, charging: !!bat.charging, source: "web" };
+              renderScreensaverAlerts();
+            };
+            bat.addEventListener("levelchange", sync);
+            bat.addEventListener("chargingchange", sync);
+            sync();
+            return bat;
+          })
+          .catch(() => null);
+      } else {
+        const bat = await batteryManagerPromise;
+        if (bat) {
+          state.batteryStatus = {
+            level: Math.round((bat.level ?? 1) * 100),
+            charging: !!bat.charging,
+            source: "web",
+          };
+          renderScreensaverAlerts();
+        }
+      }
+    }
+  } catch (_) {}
+}
+
 function renderScreensaverAlerts() {
   const ssBox = $("#screensaver-eet-alerts");
   if (!ssBox) return;
@@ -2312,6 +2367,17 @@ function renderScreensaverAlerts() {
     ...(state.eetStatus?.screensaver_alerts || []),
     ...(state.outboxStatus?.screensaver_alerts || []),
   ];
+  if (
+    state.batteryStatus &&
+    typeof state.batteryStatus.level === "number" &&
+    state.batteryStatus.level < 50 &&
+    !state.batteryStatus.charging
+  ) {
+    alerts.push({
+      red: `Nízký stav baterie (${state.batteryStatus.level} %)`,
+      blue: "Připojte zařízení k nabíječce",
+    });
+  }
   if (!alerts.length) {
     ssBox.classList.add("hidden");
     ssBox.innerHTML = "";
