@@ -111,6 +111,7 @@ class SettingsUpdateIn(BaseModel):
     smtp_password: str | None = None
     smtp_from: str | None = None
     screensaver_minutes: int | None = Field(None, ge=0, le=120)
+    battery_warn_percent: int | None = Field(None, ge=0, le=100)
     eet_enabled: bool | None = None
     eet_env: Literal["playground", "production"] | None = None
     eet_eic: str | None = None

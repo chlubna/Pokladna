@@ -1497,6 +1497,9 @@ async function loadSettingsForm() {
     $("#set-printer-codepage").value = s.printer_codepage || "cp852";
     $("#set-printer-width").value = s.printer_width || 42;
     $("#set-screensaver-min").value = String(s.screensaver_minutes ?? 5);
+    $("#set-battery-warn-pct").value = String(s.battery_warn_percent ?? 50);
+    refreshBatteryStatus();
+    updateBatteryHint();
     $("#set-pin-app").checked = !!s.pin_protect_app;
     $("#set-pin-settings").checked = !!s.pin_protect_settings;
     $("#set-pin-storno").checked = !!s.pin_protect_storno;
@@ -1585,6 +1588,7 @@ async function saveSettings() {
     printer_codepage: $("#set-printer-codepage").value.trim(),
     printer_width: parseInt($("#set-printer-width").value || "42", 10),
     screensaver_minutes: parseInt($("#set-screensaver-min").value || "0", 10),
+    battery_warn_percent: parseInt($("#set-battery-warn-pct").value || "0", 10),
     pin_protect_app: $("#set-pin-app").checked,
     pin_protect_settings: $("#set-pin-settings").checked,
     pin_protect_storno: $("#set-pin-storno").checked,
@@ -2313,6 +2317,19 @@ async function refreshEetStatus() {
 
 let batteryManagerPromise = null;
 
+function updateBatteryHint() {
+  const hint = $("#battery-status-hint");
+  if (!hint) return;
+  const b = state.batteryStatus;
+  if (!b) {
+    hint.textContent = "Toto zařízení: prohlížeč stav baterie nehlásí.";
+    return;
+  }
+  const chargeText = b.charging ? "nabíjí se" : "nenabíjí se";
+  const srcText = b.source === "fully" ? "Fully Kiosk" : "Web API";
+  hint.textContent = `Toto zařízení: ${b.level} % (${chargeText}) • zdroj: ${srcText}`;
+}
+
 async function refreshBatteryStatus() {
   try {
     // 1. Fully Kiosk Browser (spolehlivé i na HTTP bez HTTPS)
@@ -2324,6 +2341,7 @@ async function refreshBatteryStatus() {
           charging = !!window.fully.isPlugged();
         }
         state.batteryStatus = { level: Math.round(lvl), charging, source: "fully" };
+        updateBatteryHint();
         renderScreensaverAlerts();
         return;
       }
@@ -2337,6 +2355,7 @@ async function refreshBatteryStatus() {
             const sync = () => {
               const lvl = Math.round((bat.level ?? 1) * 100);
               state.batteryStatus = { level: lvl, charging: !!bat.charging, source: "web" };
+              updateBatteryHint();
               renderScreensaverAlerts();
             };
             bat.addEventListener("levelchange", sync);
@@ -2353,9 +2372,12 @@ async function refreshBatteryStatus() {
             charging: !!bat.charging,
             source: "web",
           };
+          updateBatteryHint();
           renderScreensaverAlerts();
         }
       }
+    } else {
+      updateBatteryHint();
     }
   } catch (_) {}
 }
@@ -2367,10 +2389,12 @@ function renderScreensaverAlerts() {
     ...(state.eetStatus?.screensaver_alerts || []),
     ...(state.outboxStatus?.screensaver_alerts || []),
   ];
+  const batteryThreshold = Number(state.settings.battery_warn_percent ?? 50);
   if (
+    batteryThreshold > 0 &&
     state.batteryStatus &&
     typeof state.batteryStatus.level === "number" &&
-    state.batteryStatus.level < 50 &&
+    state.batteryStatus.level < batteryThreshold &&
     !state.batteryStatus.charging
   ) {
     alerts.push({
