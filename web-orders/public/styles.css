@@ -85,9 +85,23 @@ html, body {
   pointer-events: none;
 }
 
+/* Asymetrický detail vazby z tmavě rudých růží z pravého spodního rohu pod písmem */
+.hero-crest::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 46%;
+  height: 100%;
+  z-index: 1;
+  background: url("/images/hero-roses.png") right bottom / cover no-repeat;
+  opacity: 0.88;
+  pointer-events: none;
+}
+
 .crest-frame {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   border: 1px solid rgba(250, 228, 184, 0.68);
   border-radius: 14px;
   padding: 26px 24px 22px;
@@ -809,6 +823,11 @@ html, body {
   .hero-crest {
     border-radius: 18px;
     padding: 10px;
+  }
+
+  .hero-crest::after {
+    width: 64%;
+    opacity: 0.76;
   }
 
   .crest-frame {
