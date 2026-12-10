@@ -27,3 +27,5 @@
   - Záložka **`β Objednávky`** v POS: pull sync každých 20 s, zvukový gong, pulzující upozornění přes hodiny ve spořiči, přijetí/odmítnutí s komentářem + e-mail zákazníkovi, tisk **lístku do dílny** na Epsonku a 1-klik **Namarkovat do pokladny** (`order_id`).
 - [ ] **Další fáze online objednávek (po zpětné vazbě z provozu):**
   - Vlastní fotky vazeb z květinářství, přesná rozvozová pásma dle obcí v okolí Nové Paky, denní časové sloty s možností zavřít plný slot, samostatné SMTP / vlastní doména, případně QR platba u rozvozu a 1-klik WhatsApp (`wa.me`).
+- [ ] **Vzdálená práce na projektu z polopracovního notebooku přes `pc-obyvak`:**
+  - Ponechat `pc-obyvak` (Windows Pro) jako jedinou vývojovou stanici a z notebooku se připojovat přes vestavěnou Vzdálenou plochu (`mstsc` v domácí síti), případně záložně přes prohlížeč (**Chrome Remote Desktop**), bez instalace čehokoli na pracovní NTB.

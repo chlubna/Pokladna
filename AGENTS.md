@@ -95,6 +95,7 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 2. Cache-busting pro `static/styles.css` a `static/app.js` je **automatický** (podle `mtime` v `pokladna/main.py` + `Cache-Control: no-cache` na `index.html`), takže není nutné ručně zvedat `?v=XX`.
 3. Provozní příkazy (logy `journalctl`, diagnostika Epsonu, EET fronty, zálohy/obnovy DB) jsou uložené v projektovém skillu `.agents/skills/pokladna-ops/SKILL.md`.
 4. Ve Windows PowerShellu 5.1 nepoužívej lokálně `&&` (použij `;`) a u složitějších příkazů s uvozovkami posílej skript přes standardní vstup (`'...' | ssh -o BatchMode=yes pokladna@100.95.234.63 "python3 -"`).
+5. **Práce z jiného (polopracovního) notebooku:** Hlavní a jedinou vývojovou stanicí zůstává domácí Windows Pro PC `pc-obyvak` (odpadá instalace Antigravity/Tailscale/SSH klíčů na firemní NTB i synchronizace kódu mezi dvěma PC). Z notebooku na stejné domácí síti se připojuje vzdáleně na `pc-obyvak` přes vestavěnou **Vzdálenou plochu Windows (RDP / `mstsc`)** — na `pc-obyvak` stačí povolit RDP (ověřeno: Windows `Professional`); pokud by firemní NTB blokoval port 3389, záložní bezinstalační variantou přes prohlížeč je **Chrome Remote Desktop** (`remotedesktop.google.com`).
 
 ---
 
