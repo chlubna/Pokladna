@@ -212,6 +212,67 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
     return "\n".join(lines)
 
 
+def format_order_ticket_text(order: dict[str, Any], shop: dict[str, Any] | None = None, width: int = 42) -> str:
+    """Formátuje pracovní lístek do dílny pro online objednávku (bez otevření šuplíku)."""
+    sep = "-" * width
+    dsep = "=" * width
+    lines: list[str] = []
+    lines.append(dsep)
+    lines.append(_center("*** LÍSTEK DO DÍLNY (OBJEDNÁVKA) ***", width))
+    lines.append(_center(str(order.get("order_code") or f"#{order.get('id', '')}"), width))
+    lines.append(dsep)
+
+    pickup_dt = f"{order.get('pickup_date', '')} {order.get('pickup_time', '')}".strip()
+    lines.append(_lr("TERMÍN:", pickup_dt, width))
+    if order.get("delivery_type") == "delivery":
+        lines.append(_lr("PŘEDÁNÍ:", "ROZVOZ", width))
+        if order.get("delivery_zone_label"):
+            lines.append(f"Pásmo: {str(order['delivery_zone_label'])[:width - 7]}")
+        if order.get("delivery_address"):
+            addr = str(order["delivery_address"]).strip()
+            lines.append("Adresa:")
+            for i in range(0, len(addr), width):
+                lines.append(addr[i : i + width])
+    else:
+        lines.append(_lr("PŘEDÁNÍ:", "Vyzvednutí na prodejně", width))
+
+    lines.append(sep)
+    lines.append(f"Vazba:   {str(order.get('bouquet_label', ''))[:width - 9]}")
+    size_str = f"{order.get('size_label', '')} ({order.get('size_dims', '')})".strip()
+    lines.append(f"Velikost:{(' ' + size_str)[:width - 9]}")
+    lines.append(f"Barva:   {str(order.get('color_label', ''))[:width - 9]}")
+    lines.append(sep)
+
+    note = str(order.get("note") or "").strip()
+    if note:
+        lines.append("POZNÁMKA ZÁKAZNÍKA:")
+        for para in note.splitlines():
+            p = para.strip()
+            if not p:
+                continue
+            for i in range(0, len(p), width):
+                lines.append(p[i : i + width])
+        lines.append(sep)
+
+    lines.append(f"Zákazník: {str(order.get('customer_name', ''))[:width - 10]}")
+    lines.append(f"Telefon:  {str(order.get('customer_phone', ''))[:width - 10]}")
+    if order.get("customer_email"):
+        lines.append(f"E-mail:   {str(order.get('customer_email', ''))[:width - 10]}")
+    lines.append(sep)
+
+    bq_price = int(order.get("bouquet_price_kc") or 0) * 100
+    del_price = int(order.get("delivery_price_kc") or 0) * 100
+    tot_price = int(order.get("total_price_kc") or 0) * 100
+    lines.append(_lr("Vazba:", fmt_kc_whole(bq_price), width))
+    if del_price > 0:
+        lines.append(_lr("Rozvoz:", fmt_kc_whole(del_price), width))
+    lines.append(_lr("CELKEM ORIENTAČNĚ:", fmt_kc_whole(tot_price), width))
+    lines.append(dsep)
+    lines.append(_center("NEJEDNÁ SE O DAŇOVÝ DOKLAD", width))
+    lines.append("")
+    return "\n".join(lines)
+
+
 def format_report_text(
     title: str,
     summary: dict[str, Any],

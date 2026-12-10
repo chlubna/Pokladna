@@ -239,6 +239,42 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_email_outbox_dedup
     ON email_outbox(dedup_key)
     WHERE dedup_key IS NOT NULL AND status = 'PENDING';
 
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    remote_id INTEGER,
+    order_code TEXT NOT NULL UNIQUE,
+    bouquet_type TEXT NOT NULL,
+    bouquet_label TEXT NOT NULL,
+    size_code TEXT NOT NULL,
+    size_label TEXT NOT NULL,
+    size_dims TEXT NOT NULL DEFAULT '',
+    color_code TEXT NOT NULL,
+    color_label TEXT NOT NULL,
+    bouquet_price_kc INTEGER NOT NULL,
+    delivery_type TEXT NOT NULL DEFAULT 'pickup',
+    delivery_zone TEXT,
+    delivery_zone_label TEXT NOT NULL DEFAULT '',
+    delivery_price_kc INTEGER NOT NULL DEFAULT 0,
+    delivery_address TEXT NOT NULL DEFAULT '',
+    total_price_kc INTEGER NOT NULL,
+    pickup_date TEXT NOT NULL,
+    pickup_time TEXT NOT NULL,
+    customer_name TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    customer_email TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    busy_level_at_order TEXT NOT NULL DEFAULT 'normal',
+    response_estimate_text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'ACCEPTED', 'REJECTED', 'COMPLETED')),
+    staff_comment TEXT NOT NULL DEFAULT '',
+    ack_email_sent INTEGER NOT NULL DEFAULT 0,
+    receipt_id INTEGER REFERENCES receipts(id),
+    created_at_utc TEXT NOT NULL,
+    updated_at_utc TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC);
+
 -- Triggery zaručující neměnnost vystavených dokladů, položek, uzávěrek a audit logu (EET 2.0)
 CREATE TRIGGER IF NOT EXISTS trg_receipts_no_update
 BEFORE UPDATE ON receipts
@@ -670,6 +706,12 @@ class Database:
             "eet_last_renew_status": s.get("eet_last_renew_status", ""),
             "eet_last_renew_error": s.get("eet_last_renew_error", ""),
             "eet_last_renew_at": s.get("eet_last_renew_at", ""),
+            "orders_beta_enabled": s.get("orders_beta_enabled", "1") == "1",
+            "orders_cloud_url": s.get("orders_cloud_url", ""),
+            "orders_api_token_set": bool(s.get("orders_api_token", "")),
+            "orders_busy_level": s.get("orders_busy_level", "normal") or "normal",
+            "orders_last_sync_at": s.get("orders_last_sync_at", ""),
+            "orders_last_sync_error": s.get("orders_last_sync_error", ""),
         }
 
     def verify_pin(self, pin: str) -> bool:
@@ -745,13 +787,17 @@ class Database:
             "eet_cert_password",
             "eet_auto_renew",
             "eet_renew_days_before",
+            "orders_beta_enabled",
+            "orders_cloud_url",
+            "orders_api_token",
+            "orders_busy_level",
         }
         utc_now, _, _ = now_timestamps()
         with self.transaction() as conn:
             for key, raw_val in settings_patch.items():
                 if key not in allowed_keys:
                     continue
-                if key in ("smtp_password", "eet_cert_password") and str(raw_val).strip() == "":
+                if key in ("smtp_password", "eet_cert_password", "orders_api_token") and str(raw_val).strip() == "":
                     # Prázdné pole hesla zachová stávající uložené heslo
                     continue
                 if isinstance(raw_val, bool):
@@ -836,6 +882,7 @@ class Database:
         terminal_ref: str | None = None,
         client_request_id: str | None = None,
         voucher_redeemed_kc: int = 0,
+        order_id: int | None = None,
     ) -> tuple[dict[str, Any], bool]:
         if payment_method not in ("cash", "card", "bank_transfer"):
             raise ValueError("Neplatný způsob platby.")
@@ -967,8 +1014,8 @@ class Database:
                     total_discount_halere, total_halere, net_total_halere, vat_total_halere,
                     cash_tendered_halere, cash_change_halere,
                     voucher_redeemed_halere, cash_paid_halere, card_paid_halere,
-                    shop_snapshot_json, payload_sha256, client_request_id
-                ) VALUES (?, 'SALE', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    shop_snapshot_json, payload_sha256, client_request_id, order_id
+                ) VALUES (?, 'SALE', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     receipt_no,
@@ -995,9 +1042,20 @@ class Database:
                     json.dumps(shop_snapshot, ensure_ascii=False),
                     payload_sha256,
                     clean_req_id,
+                    int(order_id) if order_id is not None else None,
                 ),
             )
             receipt_id = int(cur.lastrowid)
+            if order_id is not None:
+                conn.execute(
+                    """
+                    UPDATE orders
+                    SET receipt_id = ?, status = CASE WHEN status = 'REJECTED' THEN status ELSE 'COMPLETED' END,
+                        updated_at_utc = ?
+                    WHERE id = ?
+                    """,
+                    (receipt_id, utc_now, int(order_id)),
+                )
 
             for it in computed.items:
                 conn.execute(
@@ -2457,3 +2515,176 @@ class Database:
             "by_hour": by_hour,
             "vat_summary": summary["vat_summary"],
         }
+
+    # --- Beta Online Objednávky ---
+
+    def upsert_remote_order(self, data: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        """Vloží novou objednávku ze cloudu; existující nepřepíše lokální stav obsluhy."""
+        order_code = str(data.get("order_code") or "").strip()
+        if not order_code:
+            raise ValueError("Objednávka nemá order_code.")
+        utc_now, _, _ = now_timestamps()
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT * FROM orders WHERE order_code = ?",
+                (order_code,),
+            ).fetchone()
+            if existing:
+                return dict(existing), False
+
+            cur = conn.execute(
+                """
+                INSERT INTO orders(
+                    remote_id, order_code,
+                    bouquet_type, bouquet_label, size_code, size_label, size_dims,
+                    color_code, color_label, bouquet_price_kc,
+                    delivery_type, delivery_zone, delivery_zone_label, delivery_price_kc, delivery_address,
+                    total_price_kc, pickup_date, pickup_time,
+                    customer_name, customer_phone, customer_email, note,
+                    busy_level_at_order, response_estimate_text,
+                    status, staff_comment, ack_email_sent,
+                    created_at_utc, updated_at_utc
+                ) VALUES (
+                    ?, ?,
+                    ?, ?, ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?,
+                    ?, ?, 0,
+                    ?, ?
+                )
+                """,
+                (
+                    int(data["id"]) if data.get("id") is not None else None,
+                    order_code,
+                    str(data.get("bouquet_type") or "kulata"),
+                    str(data.get("bouquet_label") or "Kulatá kytice"),
+                    str(data.get("size_code") or "M"),
+                    str(data.get("size_label") or "Střední (M)"),
+                    str(data.get("size_dims") or ""),
+                    str(data.get("color_code") or "ruzova"),
+                    str(data.get("color_label") or "Růžová & pastel"),
+                    int(data.get("bouquet_price_kc") or 600),
+                    str(data.get("delivery_type") or "pickup"),
+                    data.get("delivery_zone"),
+                    str(data.get("delivery_zone_label") or ""),
+                    int(data.get("delivery_price_kc") or 0),
+                    str(data.get("delivery_address") or ""),
+                    int(data.get("total_price_kc") or 600),
+                    str(data.get("pickup_date") or ""),
+                    str(data.get("pickup_time") or ""),
+                    str(data.get("customer_name") or ""),
+                    str(data.get("customer_phone") or ""),
+                    str(data.get("customer_email") or ""),
+                    str(data.get("note") or ""),
+                    str(data.get("busy_level_at_order") or "normal"),
+                    str(data.get("response_estimate_text") or ""),
+                    str(data.get("status") or "NEW") if str(data.get("status") or "NEW") in ("NEW", "ACCEPTED", "REJECTED", "COMPLETED") else "NEW",
+                    str(data.get("staff_comment") or ""),
+                    str(data.get("created_at_utc") or utc_now),
+                    str(data.get("updated_at_utc") or utc_now),
+                ),
+            )
+            new_id = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM orders WHERE id = ?", (new_id,)).fetchone()
+            self._log_audit(conn, "ORDER_RECEIVED", {"order_code": order_code, "total_price_kc": int(data.get("total_price_kc") or 0)}, ref_id=new_id)
+            return dict(row), True
+
+    def create_demo_order(self) -> dict[str, Any]:
+        """Vytvoří lokální ukázkovou objednávku pro otestování zvuku, spořiče a tisku lístku."""
+        utc_now, _, business_date = now_timestamps()
+        with self.transaction() as conn:
+            cnt = int(conn.execute("SELECT COUNT(*) AS c FROM orders").fetchone()["c"]) + 1
+            order_code = f"DEMO-{cnt:03d}"
+            while conn.execute("SELECT 1 FROM orders WHERE order_code = ?", (order_code,)).fetchone():
+                cnt += 1
+                order_code = f"DEMO-{cnt:03d}"
+            cur = conn.execute(
+                """
+                INSERT INTO orders(
+                    remote_id, order_code,
+                    bouquet_type, bouquet_label, size_code, size_label, size_dims,
+                    color_code, color_label, bouquet_price_kc,
+                    delivery_type, delivery_zone, delivery_zone_label, delivery_price_kc, delivery_address,
+                    total_price_kc, pickup_date, pickup_time,
+                    customer_name, customer_phone, customer_email, note,
+                    busy_level_at_order, response_estimate_text,
+                    status, staff_comment, ack_email_sent,
+                    created_at_utc, updated_at_utc
+                ) VALUES (
+                    NULL, ?,
+                    'kulata', 'Kulatá kytice', 'M', 'Střední (M)', 'cca 30–35 cm',
+                    'ruzova', 'Růžová & pastel', 600,
+                    'pickup', NULL, '', 0, '',
+                    600, ?, '15:00',
+                    'Jana Nováková (TEST)', '777 123 456', '', 'Vzkaz na kartičku: Všechno nejlepší k narozeninám!',
+                    'normal', 'obvykle do 1 hodiny',
+                    'NEW', '', 1,
+                    ?, ?
+                )
+                """,
+                (order_code, business_date, utc_now, utc_now),
+            )
+            new_id = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM orders WHERE id = ?", (new_id,)).fetchone()
+            return dict(row)
+
+    def list_orders(self, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        with self.read() as conn:
+            if status and status in ("NEW", "ACCEPTED", "REJECTED", "COMPLETED"):
+                rows = conn.execute(
+                    "SELECT * FROM orders WHERE status = ? ORDER BY id DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM orders
+                    ORDER BY
+                        CASE status WHEN 'NEW' THEN 0 WHEN 'ACCEPTED' THEN 1 WHEN 'COMPLETED' THEN 2 ELSE 3 END ASC,
+                        id DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_order(self, order_id: int) -> dict[str, Any]:
+        with self.read() as conn:
+            row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+            if not row:
+                raise LookupError(f"Objednávka #{order_id} neexistuje.")
+            return dict(row)
+
+    def count_new_orders(self) -> int:
+        with self.read() as conn:
+            row = conn.execute("SELECT COUNT(*) AS c FROM orders WHERE status = 'NEW'").fetchone()
+            return int(row["c"]) if row else 0
+
+    def update_order_status(self, order_id: int, status: str, staff_comment: str = "") -> dict[str, Any]:
+        if status not in ("NEW", "ACCEPTED", "REJECTED", "COMPLETED"):
+            raise ValueError("Neplatný stav objednávky.")
+        utc_now, _, _ = now_timestamps()
+        clean_comment = (staff_comment or "").strip()[:400]
+        with self.transaction() as conn:
+            row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+            if not row:
+                raise LookupError(f"Objednávka #{order_id} neexistuje.")
+            conn.execute(
+                "UPDATE orders SET status = ?, staff_comment = ?, updated_at_utc = ? WHERE id = ?",
+                (status, clean_comment, utc_now, order_id),
+            )
+            self._log_audit(
+                conn,
+                f"ORDER_{status}",
+                {"order_code": row["order_code"], "staff_comment": clean_comment},
+                ref_id=order_id,
+            )
+            updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+            return dict(updated)
+
+    def mark_order_ack_sent(self, order_id: int) -> None:
+        with self.transaction() as conn:
+            conn.execute("UPDATE orders SET ack_email_sent = 1 WHERE id = ?", (order_id,))

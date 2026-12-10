@@ -12,6 +12,7 @@ const state = {
   calcInput: "",        // aktuální zadávané číslo (Kč nebo ks před ×)
   // Košík
   cart: [],             // [{ category_id, category_name, vat_rate, quantity, unit_price_kc }]
+  cartOrderId: null,    // ID navázané beta online objednávky při namarkování
   voucherRedeemedKc: 0, // uplatněný dárkový poukaz na aktuální košík (Kč)
   cartRequestId: null,  // idempotency klíč pro aktuální košík
   isSubmittingSale: false,
@@ -45,6 +46,15 @@ const state = {
   eetStatus: null,
   outboxStatus: null,
   batteryStatus: null,
+  // Beta online objednávky
+  orders: [],
+  ordersNewCount: 0,
+  ordersFilter: "ALL",
+  ordersBusyLevel: "normal",
+  ordersMutedCount: 0,
+  ordersLastSoundAt: 0,
+  ordersSyncMeta: { cloud_configured: false, cloud_url: "", last_sync_at: "", last_sync_error: "" },
+  activeOrderDetail: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -68,6 +78,31 @@ function playClickSound(freq = 660, duration = 0.025) {
     gain.connect(audioCtx.destination);
     osc.start();
     osc.stop(audioCtx.currentTime + duration);
+  } catch (_) {}
+}
+
+/* Příjemný gong upozornění na novou online objednávku (Web Audio API) */
+function playOrderChime() {
+  try {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
+    notes.forEach((freq, i) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now + i * 0.14);
+      gain.gain.setValueAtTime(0.001, now + i * 0.14);
+      gain.gain.linearRampToValueAtTime(0.22, now + i * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.42);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now + i * 0.14);
+      osc.stop(now + i * 0.14 + 0.45);
+    });
   } catch (_) {}
 }
 
@@ -377,6 +412,17 @@ async function bootstrap() {
     renderEetStatus(data.eet_status);
   }
   renderOutboxStatus(state.outboxStatus);
+
+  const ordersTab = $("#nav-tab-orders");
+  if (ordersTab) {
+    ordersTab.classList.toggle("hidden", data.settings.orders_beta_enabled === false);
+  }
+  state.ordersBusyLevel = data.orders_busy_level || data.settings.orders_busy_level || "normal";
+  if (data.settings.orders_beta_enabled !== false) {
+    refreshOrders({ fromPoll: false });
+  } else {
+    updateOrdersAlertUI(0, []);
+  }
 
   renderCategories();
   renderCalc();
@@ -926,6 +972,7 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
     voucher_redeemed_kc: voucherAppliedKc,
     client_request_id: state.cartRequestId,
     print_receipt: printReceipt,
+    order_id: state.cartOrderId || null,
   };
 
   const salePromise = (async () => {
@@ -935,11 +982,16 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
         body: JSON.stringify(payload),
       });
 
+      const linkedOrderId = state.cartOrderId;
       state.cart = [];
+      state.cartOrderId = null;
       state.voucherRedeemedKc = 0;
       state.cartRequestId = null;
       renderCart();
       setTimeout(() => refreshEetStatus(), 900);
+      if (linkedOrderId) {
+        refreshOrders({ fromPoll: false });
+      }
 
       if ($("#view-receipts").classList.contains("active")) {
         loadReceipts();
@@ -1523,6 +1575,16 @@ async function loadSettingsForm() {
     $("#set-eet-cert-pass").value = "";
     if (data.eet_status) renderEetStatus(data.eet_status);
 
+    $("#set-orders-beta-enabled").checked = s.orders_beta_enabled !== false;
+    $("#set-orders-cloud-url").value = s.orders_cloud_url || "";
+    $("#set-orders-api-token").value = "";
+    const tokHint = $("#orders-token-hint");
+    if (tokHint) {
+      tokHint.textContent = s.orders_api_token_set
+        ? "API token je uložený"
+        : "API token zatím není nastaven (po nasazení Cloudflare Workeru vložte URL i token)";
+    }
+
     const catWrap = $("#settings-categories");
     catWrap.innerHTML = "";
     for (const c of data.categories) {
@@ -1607,6 +1669,9 @@ async function saveSettings() {
     eet_id_pokl: $("#set-eet-id-pokl").value.trim(),
     eet_renew_days_before: parseInt($("#set-eet-renew-days").value || "21", 10),
     eet_cert_password: $("#set-eet-cert-pass").value,
+    orders_beta_enabled: $("#set-orders-beta-enabled").checked,
+    orders_cloud_url: $("#set-orders-cloud-url").value.trim(),
+    orders_api_token: $("#set-orders-api-token").value,
     categories,
   };
 
@@ -1637,6 +1702,7 @@ async function switchView(viewName) {
   if (state.pendingSalePromise && (viewName === "receipts" || viewName === "reports")) {
     await state.pendingSalePromise;
   }
+  if (viewName === "orders") refreshOrders({ fromPoll: false });
   if (viewName === "receipts") loadReceipts();
   if (viewName === "reports") loadReports();
   if (viewName === "settings") openSettingsView();
@@ -2109,6 +2175,82 @@ function wireEvents() {
     }
   };
 
+  // Beta online objednávky
+  const btnOrdersSync = $("#btn-orders-sync");
+  if (btnOrdersSync) {
+    btnOrdersSync.onclick = async () => {
+      try {
+        btnOrdersSync.disabled = true;
+        const data = await api("/api/orders/sync", { method: "POST" });
+        applyOrdersPayload(data, { fromPoll: false });
+        if (data.sync_result?.error) {
+          showToast(`Synchronizace: ${data.sync_result.error}`, { error: true });
+        } else if (data.sync_result?.skipped) {
+          showToast("Cloud web zatím není v Nastavení připojen");
+        } else {
+          showToast(`Načteno z webu (nových: ${data.new_count || 0})`);
+        }
+      } catch (err) {
+        showToast(err.message, { error: true });
+      } finally {
+        btnOrdersSync.disabled = false;
+      }
+    };
+  }
+
+  const btnOrdersDemo = $("#btn-orders-demo");
+  if (btnOrdersDemo) {
+    btnOrdersDemo.onclick = async () => {
+      try {
+        await api("/api/orders/demo", { method: "POST" });
+        await refreshOrders({ fromPoll: true });
+        showToast("Vytvořena testovací objednávka");
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    };
+  }
+
+  const btnOrdersMute = $("#btn-orders-mute");
+  if (btnOrdersMute) {
+    btnOrdersMute.onclick = () => {
+      state.ordersMutedCount = state.ordersNewCount;
+      btnOrdersMute.classList.add("hidden");
+      showToast("Zvukové upozornění ztišeno do příchodu další objednávky");
+    };
+  }
+
+  $$("#orders-busy-btns .busy-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const level = btn.dataset.busy;
+      try {
+        const res = await api("/api/orders/busy", {
+          method: "POST",
+          body: JSON.stringify({ busy_level: level }),
+        });
+        state.ordersBusyLevel = res.busy_level || level;
+        renderOrdersBusyButtons();
+        showToast(
+          res.cloud_synced
+            ? "Vytížení uloženo a propsáno na veřejný web"
+            : "Vytížení uloženo lokálně (web zatím není připojen)"
+        );
+      } catch (err) {
+        showToast(err.message, { error: true });
+      }
+    };
+  });
+
+  $$("#orders-filter-row .filter-chip").forEach((btn) => {
+    btn.onclick = () => {
+      state.ordersFilter = btn.dataset.of || "ALL";
+      $$("#orders-filter-row .filter-chip").forEach((b) =>
+        b.classList.toggle("active", b.dataset.of === state.ordersFilter)
+      );
+      renderOrdersList();
+    };
+  });
+
   // PIN pad & zavírání modálů
   $$(".pin-btn").forEach((b) => {
     b.onclick = () => {
@@ -2213,6 +2355,13 @@ function wireEvents() {
   ssEl.addEventListener(
     "click",
     (e) => {
+      if (e.target.closest("#screensaver-order-alert")) {
+        e.preventDefault();
+        e.stopPropagation();
+        hideScreensaver();
+        switchView("orders");
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
     },
@@ -2298,6 +2447,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   refreshBatteryStatus();
   setInterval(updateClock, 15000);
   setInterval(refreshEetStatus, 30000);
+  setInterval(() => refreshOrders({ fromPoll: true }), 15000);
   try {
     await bootstrap();
     await ensureAppSessionUnlocked();
@@ -2538,4 +2688,299 @@ function renderEetStatus(st) {
     certBox.innerHTML = parts.join("<br/>");
     certBox.classList.toggle("is-error", !!(st.cert_error || st.cert?.is_expired || st.last_renew_status === "error"));
   }
+}
+
+/* ==================== BETA ONLINE OBJEDNÁVKY ==================== */
+
+const ORDER_STATUS_LABELS = {
+  NEW: "Nová",
+  ACCEPTED: "Přijatá",
+  COMPLETED: "Vydaná",
+  REJECTED: "Odmítnutá",
+};
+
+async function refreshOrders({ fromPoll = false } = {}) {
+  if (state.settings.orders_beta_enabled === false) {
+    updateOrdersAlertUI(0, []);
+    return;
+  }
+  try {
+    const data = await api("/api/orders");
+    applyOrdersPayload(data, { fromPoll });
+  } catch (_) {}
+}
+
+function applyOrdersPayload(data, { fromPoll = false } = {}) {
+  const prevNew = state.ordersNewCount;
+  const newCount = Number(data.new_count || 0);
+  state.orders = data.orders || [];
+  state.ordersNewCount = newCount;
+  if (data.busy_level) state.ordersBusyLevel = data.busy_level;
+  state.ordersSyncMeta = {
+    cloud_configured: !!data.cloud_configured,
+    cloud_url: data.cloud_url || "",
+    last_sync_at: data.last_sync_at || "",
+    last_sync_error: data.last_sync_error || "",
+  };
+
+  if (newCount === 0) {
+    state.ordersMutedCount = 0;
+  }
+
+  // Zvukové upozornění: při nárůstu nových objednávek, nebo jemná připomínka každých 60 s pokud není ztišeno
+  const nowMs = Date.now();
+  const shouldRing =
+    newCount > 0 &&
+    ((fromPoll && newCount > prevNew) ||
+      (fromPoll && newCount > state.ordersMutedCount && nowMs - state.ordersLastSoundAt >= 60000));
+
+  if (shouldRing) {
+    state.ordersLastSoundAt = nowMs;
+    playOrderChime();
+    if (!state.screensaverActive && !$("#view-orders").classList.contains("active")) {
+      showToast(`🔔 Nová online objednávka! (čeká: ${newCount})`, {
+        duration: 7000,
+        actionLabel: "Otevřít",
+        onAction: () => switchView("orders"),
+      });
+    }
+  }
+
+  updateOrdersAlertUI(newCount, state.orders);
+  renderOrdersBusyButtons();
+  renderOrdersSyncStatus();
+  if ($("#view-orders").classList.contains("active")) {
+    renderOrdersList();
+  }
+}
+
+function updateOrdersAlertUI(newCount, orders) {
+  const navBadge = $("#orders-nav-badge");
+  if (navBadge) {
+    navBadge.textContent = String(newCount);
+    navBadge.classList.toggle("hidden", newCount <= 0);
+  }
+  const muteBtn = $("#btn-orders-mute");
+  if (muteBtn) {
+    muteBtn.classList.toggle("hidden", newCount <= 0 || newCount <= state.ordersMutedCount);
+  }
+  const ssAlert = $("#screensaver-order-alert");
+  if (ssAlert) {
+    if (newCount > 0) {
+      const firstNew = (orders || []).find((o) => o.status === "NEW");
+      $("#ss-order-title").textContent =
+        newCount === 1 ? "NOVÁ OBJEDNÁVKA" : `NOVÉ OBJEDNÁVKY (${newCount})`;
+      $("#ss-order-sub").textContent = firstNew
+        ? `${firstNew.order_code} · ${firstNew.bouquet_label} (${firstNew.size_code}) · klepnutím otevřete`
+        : "Klepnutím otevřete seznam objednávek";
+      ssAlert.classList.remove("hidden");
+    } else {
+      ssAlert.classList.add("hidden");
+    }
+  }
+}
+
+function renderOrdersBusyButtons() {
+  $$("#orders-busy-btns .busy-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.busy === state.ordersBusyLevel)
+  );
+}
+
+function renderOrdersSyncStatus() {
+  const el = $("#orders-sync-status");
+  if (!el) return;
+  const m = state.ordersSyncMeta;
+  if (!m.cloud_configured) {
+    el.textContent = "Veřejný web zatím není propojen — nastavte URL a API token v Nastavení (můžete použít 🧪 Testovací objednávku)";
+    return;
+  }
+  if (m.last_sync_error) {
+    el.textContent = `⚠ Chyba spojení s webem: ${m.last_sync_error}`;
+    return;
+  }
+  const t = m.last_sync_at ? fmtTime(m.last_sync_at) : "čeká na první načtení";
+  el.textContent = `Napojeno na ${m.cloud_url} · poslední kontrola: ${t}`;
+}
+
+function renderOrdersList() {
+  const wrap = $("#orders-list");
+  if (!wrap) return;
+  const list =
+    state.ordersFilter === "ALL"
+      ? state.orders
+      : state.orders.filter((o) => o.status === state.ordersFilter);
+
+  if (!list.length) {
+    wrap.innerHTML = `<div class="card" style="grid-column:1/-1;text-align:center;color:#64748b;padding:32px;">Žádné objednávky v tomto filtru.</div>`;
+    return;
+  }
+
+  wrap.innerHTML = list
+    .map((o) => {
+      const deliv =
+        o.delivery_type === "delivery"
+          ? `🚗 Rozvoz (${o.delivery_zone_label || "pásmo"})`
+          : "🏪 Osobní vyzvednutí";
+      return `
+      <div class="order-card status-${escapeHtml(o.status)}" data-order-id="${o.id}">
+        <div class="order-card-head">
+          <span class="order-code">${escapeHtml(o.order_code)}</span>
+          <span class="order-status-pill st-${escapeHtml(o.status)}">${escapeHtml(ORDER_STATUS_LABELS[o.status] || o.status)}</span>
+        </div>
+        <div class="order-card-main">${escapeHtml(o.bouquet_label)} · ${escapeHtml(o.size_label)} · ${escapeHtml(o.color_label)}</div>
+        <div class="order-card-meta">
+          <span>📅 Termín: <strong>${escapeHtml(o.pickup_date)} ${escapeHtml(o.pickup_time)}</strong></span>
+          <span>${escapeHtml(deliv)}</span>
+          <span>👤 ${escapeHtml(o.customer_name)} · 📞 ${escapeHtml(o.customer_phone)}</span>
+          ${o.note ? `<span>📝 ${escapeHtml(o.note.slice(0, 90))}${o.note.length > 90 ? "…" : ""}</span>` : ""}
+        </div>
+        <div class="order-card-foot">
+          <span>${fmtTime(o.created_at_utc)}</span>
+          <span>${Number(o.total_price_kc || 0).toLocaleString("cs-CZ")} Kč</span>
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  wrap.querySelectorAll(".order-card").forEach((card) => {
+    card.onclick = () => {
+      const id = parseInt(card.dataset.orderId, 10);
+      const ord = state.orders.find((x) => x.id === id);
+      if (ord) openOrderDetailModal(ord);
+    };
+  });
+}
+
+function openOrderDetailModal(order) {
+  state.activeOrderDetail = order;
+  $("#od-title").textContent = `Objednávka ${order.order_code} (${ORDER_STATUS_LABELS[order.status] || order.status})`;
+
+  const deliveryHtml =
+    order.delivery_type === "delivery"
+      ? `Rozvoz – ${escapeHtml(order.delivery_zone_label || "")} (+${Number(order.delivery_price_kc || 0)} Kč)<br/>Adresa: <strong>${escapeHtml(order.delivery_address || "")}</strong>`
+      : "Osobní vyzvednutí na prodejně (zdarma)";
+
+  $("#od-body").innerHTML = `
+    <dl class="od-grid">
+      <dt>Vazba</dt><dd>${escapeHtml(order.bouquet_label)} · ${escapeHtml(order.size_label)} (${escapeHtml(order.size_dims || "")})</dd>
+      <dt>Barva</dt><dd>${escapeHtml(order.color_label)}</dd>
+      <dt>Termín</dt><dd>${escapeHtml(order.pickup_date)} kolem ${escapeHtml(order.pickup_time)}</dd>
+      <dt>Předání</dt><dd>${deliveryHtml}</dd>
+      <dt>Zákazník</dt><dd>${escapeHtml(order.customer_name)}</dd>
+      <dt>Telefon</dt><dd>${escapeHtml(order.customer_phone)}</dd>
+      <dt>E-mail</dt><dd>${escapeHtml(order.customer_email || "—")}</dd>
+      <dt>Celkem</dt><dd>${Number(order.total_price_kc || 0).toLocaleString("cs-CZ")} Kč (vazba ${Number(order.bouquet_price_kc || 0)} Kč${order.delivery_price_kc ? ` + rozvoz ${order.delivery_price_kc} Kč` : ""})</dd>
+    </dl>
+    ${order.note ? `<div class="od-note-box"><strong>Poznámka zákazníka:</strong><br/>${escapeHtml(order.note)}</div>` : ""}
+  `;
+
+  $("#od-comment").value = order.staff_comment || "";
+
+  const actions = $("#od-actions");
+  actions.innerHTML = "";
+
+  const addBtn = (label, cls, handler) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `pos-btn ${cls}`;
+    b.textContent = label;
+    b.onclick = handler;
+    actions.appendChild(b);
+  };
+
+  if (order.status === "NEW") {
+    addBtn("✅ Přijmout", "btn-primary", () => decideOrder(order.id, "ACCEPTED"));
+    addBtn("❌ Odmítnout", "btn-danger", () => decideOrder(order.id, "REJECTED"));
+  } else if (order.status === "ACCEPTED") {
+    addBtn("✔️ Označit jako vydané", "btn-primary", () => decideOrder(order.id, "COMPLETED"));
+    addBtn("❌ Odmítnout", "btn-danger", () => decideOrder(order.id, "REJECTED"));
+  }
+
+  addBtn("🖨️ Lístek do dílny", "btn-secondary", () => printOrderTicket(order.id));
+  if (order.status !== "REJECTED") {
+    addBtn("🛒 Namarkovat do pokladny", "btn-secondary", () => loadOrderIntoCart(order));
+  }
+  addBtn("Zavřít", "btn-secondary", () => closeModal("modal-order-detail"));
+
+  $("#modal-order-detail").classList.remove("hidden");
+}
+
+async function decideOrder(orderId, status) {
+  const comment = ($("#od-comment").value || "").trim();
+  if (status === "REJECTED" && !comment) {
+    showToast("U odmítnutí prosím napište krátký komentář pro zákazníka", { error: true });
+    $("#od-comment").focus();
+    return;
+  }
+  try {
+    const res = await api(`/api/orders/${orderId}/decision`, {
+      method: "POST",
+      body: JSON.stringify({ status, staff_comment: comment }),
+    });
+    closeModal("modal-order-detail");
+    await refreshOrders({ fromPoll: false });
+    const labels = {
+      ACCEPTED: "Objednávka přijata",
+      REJECTED: "Objednávka odmítnuta",
+      COMPLETED: "Objednávka označena jako vydaná",
+    };
+    const mailInfo = res.email_result?.sent
+      ? " • e-mail odeslán zákazníkovi"
+      : res.email_result?.queued
+      ? " • e-mail zařazen do fronty"
+      : "";
+    showToast(`${labels[status] || "Uloženo"}${mailInfo}`);
+  } catch (err) {
+    showToast(err.message, { error: true });
+  }
+}
+
+async function printOrderTicket(orderId) {
+  try {
+    const res = await api(`/api/orders/${orderId}/print-ticket`, { method: "POST" });
+    if (res.status === "error") {
+      showPrintErrorToast(res.error_message || "Chyba tisku lístku");
+    } else if (res.driver === "mock") {
+      openSimplePreviewModal("Lístek do dílny (náhled)", res.preview_text || "");
+    } else {
+      showToast("Lístek do dílny vytištěn");
+    }
+  } catch (err) {
+    showToast(err.message, { error: true });
+  }
+}
+
+function loadOrderIntoCart(order) {
+  if (state.cart.length > 0 && !confirm("V košíku už jsou položky. Přidat objednávku do aktuálního košíku?")) {
+    return;
+  }
+  const catFlower = state.categories.find((c) => c.id === 1) || state.categories[0];
+  const catOther = state.categories.find((c) => c.id === 4) || catFlower;
+
+  if (catFlower && Number(order.bouquet_price_kc) > 0) {
+    state.cart.push({
+      category_id: catFlower.id,
+      category_name: catFlower.name,
+      vat_rate: catFlower.vat_rate,
+      quantity: 1,
+      unit_price_kc: Number(order.bouquet_price_kc),
+      custom_name: `${order.bouquet_label} ${order.size_code} (${order.order_code})`.slice(0, 80),
+    });
+  }
+  if (Number(order.delivery_price_kc) > 0 && catOther) {
+    state.cart.push({
+      category_id: catOther.id,
+      category_name: catOther.name,
+      vat_rate: catOther.vat_rate,
+      quantity: 1,
+      unit_price_kc: Number(order.delivery_price_kc),
+      custom_name: `Rozvoz (${order.order_code})`.slice(0, 80),
+    });
+  }
+  state.cartOrderId = order.id;
+  state.cartRequestId = newRequestId();
+  renderCart();
+  closeModal("modal-order-detail");
+  switchView("pos");
+  showToast(`Objednávka ${order.order_code} namarkována do košíku`);
 }

@@ -44,6 +44,7 @@
 
       <nav class="nav-tabs" role="tablist">
         <button class="nav-tab active" data-view="pos">Prodej</button>
+        <button class="nav-tab" id="nav-tab-orders" data-view="orders">β Objednávky <span id="orders-nav-badge" class="nav-count-badge hidden">0</span></button>
         <button class="nav-tab" data-view="receipts">Doklady</button>
         <button class="nav-tab" data-view="reports">Uzávěrky</button>
         <button class="nav-tab" data-view="settings">Nastavení</button>
@@ -286,6 +287,44 @@
         </div>
       </section>
 
+      <!-- 3b. BETA ONLINE OBJEDNÁVKY -->
+      <section id="view-orders" class="view panel-view">
+        <div class="orders-toolbar card">
+          <div class="orders-toolbar-top">
+            <div>
+              <h2 class="orders-title">β Online objednávky</h2>
+              <div id="orders-sync-status" class="muted-note" style="margin:2px 0 0;font-size:13px;">Synchronizace připravena</div>
+            </div>
+            <div class="orders-actions-row">
+              <button id="btn-orders-mute" class="pos-btn btn-secondary-sm hidden" type="button">🔇 Ztišit zvuk</button>
+              <button id="btn-orders-sync" class="pos-btn btn-secondary-sm" type="button">🔄 Načíst z webu</button>
+              <button id="btn-orders-demo" class="pos-btn btn-secondary-sm" type="button">🧪 Testovací objednávka</button>
+            </div>
+          </div>
+
+          <div class="orders-busy-bar">
+            <span class="orders-busy-label">Aktuální vytížení (zobrazuje se zákazníkům na webu):</span>
+            <div class="orders-busy-btns" id="orders-busy-btns">
+              <button type="button" class="pos-btn busy-btn" data-busy="calm">🟢 Klid · do 30 min</button>
+              <button type="button" class="pos-btn busy-btn" data-busy="normal">🟡 Běžné · do 1 hod</button>
+              <button type="button" class="pos-btn busy-btn" data-busy="peak">🔴 Špička · do 3 hod</button>
+            </div>
+          </div>
+
+          <div class="orders-filter-row" id="orders-filter-row">
+            <button type="button" class="pos-btn filter-chip active" data-of="ALL">Vše</button>
+            <button type="button" class="pos-btn filter-chip" data-of="NEW">🔔 Nové</button>
+            <button type="button" class="pos-btn filter-chip" data-of="ACCEPTED">✅ Přijaté</button>
+            <button type="button" class="pos-btn filter-chip" data-of="COMPLETED">✔️ Vydané</button>
+            <button type="button" class="pos-btn filter-chip" data-of="REJECTED">❌ Odmítnuté</button>
+          </div>
+        </div>
+
+        <div id="orders-list" class="orders-list">
+          <!-- Karty objednávek vykreslí app.js -->
+        </div>
+      </section>
+
       <!-- 4. NASTAVENÍ -->
       <section id="view-settings" class="view panel-view">
         <div id="settings-locked" class="locked-card hidden">
@@ -436,6 +475,18 @@
               <button id="btn-eet-process-queue" type="button" class="pos-btn btn-secondary-sm">Odeslat frontu nyní</button>
               <button id="btn-eet-renew-cert" type="button" class="pos-btn btn-secondary-sm">Obnovit certifikát nyní</button>
             </div>
+          </div>
+
+          <div class="card span2">
+            <h3>Online objednávky (Beta / Cloudflare)</h3>
+            <div class="toggle-list" style="margin-bottom: 12px;">
+              <label class="toggle-item"><input type="checkbox" id="set-orders-beta-enabled" /> Zobrazovat záložku „β Objednávky“ a automaticky stahovat objednávky z webu</label>
+            </div>
+            <div class="form-grid">
+              <label class="span2">URL objednávkového webu (Cloudflare Worker)<input id="set-orders-cloud-url" type="url" placeholder="https://kvetinarstvi-objednavky.vase-subdomena.workers.dev" /></label>
+              <label class="span2">Tajný API token (POS_API_TOKEN)<input id="set-orders-api-token" type="password" placeholder="ponechte prázdné pro zachování" /></label>
+            </div>
+            <div id="orders-token-hint" class="muted-note" style="margin-top: 6px; font-size: 12px;"></div>
           </div>
 
           <div class="settings-save-bar">
@@ -662,6 +713,22 @@
     </div>
   </div>
 
+  <!-- MODAL: Detail beta online objednávky -->
+  <div id="modal-order-detail" class="modal hidden">
+    <div class="modal-card modal-order-card">
+      <div class="modal-head">
+        <h3 id="od-title">Objednávka</h3>
+        <button class="modal-close" data-close="modal-order-detail">✕</button>
+      </div>
+      <div id="od-body" class="od-body"></div>
+      <label class="field-stack" style="margin-top: 12px;">
+        <span>Komentář pro zákazníka (odešle se v e-mailu při přijetí / odmítnutí)</span>
+        <textarea id="od-comment" rows="2" maxlength="400" placeholder="Např. Budeme se těšit v 15:00 / Omlouváme se, dnes máme plno…"></textarea>
+      </label>
+      <div id="od-actions" class="modal-actions od-actions"></div>
+    </div>
+  </div>
+
   <!-- MODAL: Storno potvrzení -->
   <div id="modal-storno" class="modal hidden">
     <div class="modal-card modal-sm">
@@ -713,6 +780,11 @@
   <!-- SPOŘIČ OBRAZOVKY (velké zelené hodiny na černém pozadí + svátky) -->
   <div id="screensaver" class="screensaver hidden" role="button" aria-label="Probuzení pokladny">
     <div id="screensaver-inner" class="screensaver-inner">
+      <button id="screensaver-order-alert" class="screensaver-order-alert hidden" type="button">
+        <span class="ss-order-icon">🔔</span>
+        <span class="ss-order-main" id="ss-order-title">NOVÁ OBJEDNÁVKA</span>
+        <span class="ss-order-sub" id="ss-order-sub">Klepnutím otevřete objednávky</span>
+      </button>
       <div id="screensaver-eet-alerts" class="screensaver-eet-alerts hidden"></div>
       <div id="screensaver-time" class="screensaver-time">00:00</div>
       <div id="screensaver-date" class="screensaver-date">pondělí 1. ledna 2026</div>

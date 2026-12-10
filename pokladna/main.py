@@ -25,11 +25,13 @@ from .db import Database
 from .eet.service import EetService
 from .mailer import build_receipts_csv_bytes, get_recipients, send_email_smtp
 from .namedays import NamedayProvider
+from .orders_sync import OrdersSyncService
 from .outbox import OutboxService, _next_retry_iso
 from .stats_report import send_preview_stats_email
 from .printer import (
     PrinterService,
     fmt_kc,
+    format_order_ticket_text,
     format_receipt_text,
     format_report_text,
     format_test_receipt,
@@ -57,6 +59,16 @@ class CreateReceiptIn(BaseModel):
     terminal_ref: str | None = None
     client_request_id: str | None = Field(None, max_length=64)
     print_receipt: bool = True
+    order_id: int | None = Field(None, ge=1)
+
+
+class OrderDecisionIn(BaseModel):
+    status: Literal["ACCEPTED", "REJECTED", "COMPLETED"]
+    staff_comment: str = Field("", max_length=400)
+
+
+class OrderBusyIn(BaseModel):
+    busy_level: Literal["calm", "normal", "peak"]
 
 
 class StornoIn(BaseModel):
@@ -120,6 +132,9 @@ class SettingsUpdateIn(BaseModel):
     eet_cert_password: str | None = None
     eet_auto_renew: bool | None = None
     eet_renew_days_before: int | None = Field(None, ge=1, le=60)
+    orders_beta_enabled: bool | None = None
+    orders_cloud_url: str | None = None
+    orders_api_token: str | None = None
     categories: list[CategoryUpdateIn] | None = None
 
 
@@ -133,12 +148,14 @@ def create_app(
     printer_svc = printer or PrinterService()
     eet_svc = eet_service or EetService(database)
     outbox_svc = OutboxService(database)
+    orders_svc = OrdersSyncService(database)
 
     worker_stop = threading.Event()
     worker_wake = threading.Event()
 
     def _eet_worker_loop() -> None:
         last_maint = 0.0
+        last_orders_sync = 0.0
         while not worker_stop.is_set():
             try:
                 eet_svc.process_queue_once(limit=20)
@@ -149,6 +166,12 @@ def create_app(
             except Exception:
                 logger.exception("Chyba při zpracování e-mailové fronty ve workeru")
             now_mono = time.monotonic()
+            if now_mono - last_orders_sync >= 20.0:
+                last_orders_sync = now_mono
+                try:
+                    orders_svc.sync_once()
+                except Exception:
+                    logger.exception("Chyba při synchronizaci beta objednávek ve workeru")
             if now_mono - last_maint >= 300.0:
                 last_maint = now_mono
                 try:
@@ -252,14 +275,17 @@ def create_app(
     @app.get("/api/bootstrap")
     def bootstrap() -> dict[str, Any]:
         today = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")
+        pub = database.get_public_settings()
         return {
             "version": __version__,
             "today": today,
             "categories": database.get_categories(),
-            "settings": database.get_public_settings(),
+            "settings": pub,
             "today_summary": database.compute_period_summary(date_from=today, date_to=today),
             "eet_status": eet_svc.get_status_summary(),
             "outbox_status": outbox_svc.get_status_summary(),
+            "orders_new_count": database.count_new_orders() if pub.get("orders_beta_enabled", True) else 0,
+            "orders_busy_level": pub.get("orders_busy_level", "normal"),
         }
 
     @app.post("/api/pin/verify")
@@ -280,6 +306,7 @@ def create_app(
                 terminal_ref=body.terminal_ref,
                 client_request_id=body.client_request_id,
                 voucher_redeemed_kc=body.voucher_redeemed_kc,
+                order_id=body.order_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -853,6 +880,95 @@ def create_app(
             "receipt": receipt,
             "process_result": process_res,
             "eet_status": eet_svc.get_status_summary(),
+        }
+
+    # --- Beta Online Objednávky ---
+
+    @app.get("/api/orders")
+    def list_orders(
+        status: str | None = Query(None),
+        limit: int = Query(100, ge=1, le=200),
+    ) -> dict[str, Any]:
+        pub = database.get_public_settings()
+        return {
+            "orders": database.list_orders(status=status, limit=limit),
+            "new_count": database.count_new_orders(),
+            "busy_level": pub.get("orders_busy_level", "normal"),
+            "beta_enabled": pub.get("orders_beta_enabled", True),
+            "cloud_configured": bool(pub.get("orders_cloud_url") and pub.get("orders_api_token_set")),
+            "cloud_url": pub.get("orders_cloud_url", ""),
+            "last_sync_at": pub.get("orders_last_sync_at", ""),
+            "last_sync_error": pub.get("orders_last_sync_error", ""),
+        }
+
+    @app.post("/api/orders/sync")
+    def sync_orders_now() -> dict[str, Any]:
+        res = orders_svc.sync_once()
+        worker_wake.set()
+        pub = database.get_public_settings()
+        return {
+            "sync_result": res,
+            "orders": database.list_orders(limit=100),
+            "new_count": database.count_new_orders(),
+            "busy_level": pub.get("orders_busy_level", "normal"),
+            "last_sync_at": pub.get("orders_last_sync_at", ""),
+            "last_sync_error": pub.get("orders_last_sync_error", ""),
+        }
+
+    @app.post("/api/orders/busy")
+    def set_orders_busy(body: OrderBusyIn) -> dict[str, Any]:
+        try:
+            return orders_svc.push_busy_level(body.busy_level)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/orders/demo")
+    def create_demo_order() -> dict[str, Any]:
+        order = database.create_demo_order()
+        return {"order": order, "new_count": database.count_new_orders()}
+
+    @app.post("/api/orders/{order_id}/decision")
+    def decide_order(order_id: int, body: OrderDecisionIn) -> dict[str, Any]:
+        try:
+            updated = database.update_order_status(order_id, body.status, body.staff_comment)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        cloud_res = orders_svc.push_status(updated["order_code"], body.status, body.staff_comment)
+        email_res = orders_svc.send_decision_email(updated, body.status, body.staff_comment)
+        worker_wake.set()
+        return {
+            "order": updated,
+            "new_count": database.count_new_orders(),
+            "cloud_result": cloud_res,
+            "email_result": email_res,
+        }
+
+    @app.post("/api/orders/{order_id}/print-ticket")
+    def print_order_ticket(order_id: int) -> dict[str, Any]:
+        try:
+            order = database.get_order(order_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        settings = database.get_public_settings()
+        preview = format_order_ticket_text(order, shop=settings, width=settings["printer_width"])
+        pr = printer_svc.print_text(preview, settings, open_drawer=False)
+        database.log_print(
+            doc_kind="TEST",
+            ref_id=order["id"],
+            is_copy=False,
+            driver=pr.driver,
+            status=pr.status,
+            preview_text=preview,
+            error_message=pr.error_message,
+        )
+        return {
+            "preview_text": preview,
+            "driver": pr.driver,
+            "status": pr.status,
+            "error_message": pr.error_message,
         }
 
     return app

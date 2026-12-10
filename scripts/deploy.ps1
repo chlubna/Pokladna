@@ -30,6 +30,7 @@ try {
         "deploy",
         "docs",
         "tests",
+        "web-orders",
         ".agents",
         "AGENTS.md",
         "TODO_ZITRA.md",

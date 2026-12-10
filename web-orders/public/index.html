@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Květinářství – Online objednávka vazby (Beta)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="page-wrap">
+    <header class="hero">
+      <div class="hero-top">
+        <span class="brand-pill">🌸 Květinářství · Online objednávka (Beta)</span>
+        <span class="hours-pill">Otevřeno: Po–Pá 8–17 · So 8–11</span>
+      </div>
+      <h1>Objednejte si čerstvou ruční vazbu na míru</h1>
+      <p class="hero-lead">
+        Toto <strong>není klasický e-shop</strong>, ale přímé spojení do našeho květinářství.
+        Po odeslání vaši poptávku během otevírací doby osobně zkontrolujeme, potvrdíme
+        a v případě potřeby s vámi doladíme podrobnosti.
+      </p>
+
+      <div id="status-banner" class="status-banner status-normal" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <div class="status-text">
+          <strong id="status-title">Načítám aktuální stav prodejny…</strong>
+          <span id="status-sub">Během otevírací doby reagujeme co nejrychleji; při velké frontě na prodejně může reakce trvat déle.</span>
+        </div>
+      </div>
+    </header>
+
+    <main id="order-main">
+      <form id="order-form" novalidate>
+        <!-- KROK 1: Druh vazby -->
+        <section class="card">
+          <div class="step-head">
+            <span class="step-num">1</span>
+            <div>
+              <h2>Vyberte styl vazby</h2>
+              <p class="step-note">
+                Fotografie slouží pouze jako <strong>ilustrační vzor</strong> stylu — nikoliv přesná kopie.
+                Výhodou je vždy čerstvý ruční originál z aktuální nabídky květin, laděný podle vašeho přání.
+              </p>
+            </div>
+          </div>
+
+          <div id="bouquet-grid" class="bouquet-grid" role="radiogroup" aria-label="Druh vazby">
+            <!-- Vykreslí app.js -->
+          </div>
+        </section>
+
+        <!-- KROK 2: Velikost a barvy -->
+        <section class="card">
+          <div class="step-head">
+            <span class="step-num">2</span>
+            <div>
+              <h2>Velikost a barevné ladění</h2>
+              <p class="step-note">Cenu i orientační rozměry vidíte předem. Platba probíhá až při předání.</p>
+            </div>
+          </div>
+
+          <div class="sub-label">Velikost vazby</div>
+          <div id="size-grid" class="choice-grid" role="radiogroup" aria-label="Velikost vazby"></div>
+
+          <div class="sub-label" style="margin-top: 22px;">Barevné ladění</div>
+          <div id="color-grid" class="choice-grid" role="radiogroup" aria-label="Barevné ladění"></div>
+        </section>
+
+        <!-- KROK 3: Předání a termín -->
+        <section class="card">
+          <div class="step-head">
+            <span class="step-num">3</span>
+            <div>
+              <h2>Předání a termín</h2>
+              <p class="step-note">Vyzvednutí na prodejně je zdarma. U rozvozu uvádíme zatím vzorová pásma pro testování.</p>
+            </div>
+          </div>
+
+          <div class="delivery-toggle" role="radiogroup" aria-label="Způsob předání">
+            <button type="button" class="seg-btn active" data-delivery="pickup">
+              <strong>🏪 Osobní vyzvednutí na prodejně</strong>
+              <span>Zdarma</span>
+            </button>
+            <button type="button" class="seg-btn" data-delivery="delivery">
+              <strong>🚗 Rozvoz (vzorová pásma)</strong>
+              <span>od +100 Kč</span>
+            </button>
+          </div>
+
+          <div id="delivery-fields" class="delivery-fields hidden">
+            <div class="sub-label" style="margin-top: 16px;">Rozvozové pásmo (vzor)</div>
+            <div id="zone-grid" class="zone-grid"></div>
+            <label class="field" style="margin-top: 14px;">
+              <span>Adresa doručení (ulice, č.p., obec) *</span>
+              <input id="inp-address" type="text" maxlength="240" placeholder="Např. Masarykovo náměstí 12, Nová Paka" />
+            </label>
+          </div>
+
+          <div class="form-row-2" style="margin-top: 16px;">
+            <label class="field">
+              <span>Datum vyzvednutí / doručení *</span>
+              <input id="inp-date" type="date" required />
+            </label>
+            <label class="field">
+              <span>Přibližný čas *</span>
+              <select id="inp-time" required>
+                <option value="09:00">dopoledne kolem 9:00</option>
+                <option value="10:30">dopoledne kolem 10:30</option>
+                <option value="12:00">v poledne kolem 12:00</option>
+                <option value="14:00" selected>odpoledne kolem 14:00</option>
+                <option value="15:30">odpoledne kolem 15:30</option>
+                <option value="16:30">před zavíračkou kolem 16:30</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <!-- KROK 4: Kontakt a poznámka -->
+        <section class="card">
+          <div class="step-head">
+            <span class="step-num">4</span>
+            <div>
+              <h2>Vaše kontaktní údaje</h2>
+              <p class="step-note">Na e-mail vám pošleme kopii objednávky i potvrzení. Telefon slouží pro rychlou domluvu detailů.</p>
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <label class="field">
+              <span>Jméno a příjmení *</span>
+              <input id="inp-name" type="text" maxlength="100" required autocomplete="name" placeholder="Jan Novák" />
+            </label>
+            <label class="field">
+              <span>Telefon *</span>
+              <input id="inp-phone" type="tel" maxlength="40" required autocomplete="tel" placeholder="777 123 456" />
+            </label>
+            <label class="field">
+              <span>E-mail *</span>
+              <input id="inp-email" type="email" maxlength="160" required autocomplete="email" placeholder="jan@domena.cz" />
+            </label>
+          </div>
+
+          <label class="field" style="margin-top: 14px;">
+            <span>Poznámka / přání k vazbě (nepovinné)</span>
+            <textarea id="inp-note" rows="3" maxlength="500" placeholder="Např. vzkaz na kartičku, oblíbené květiny, příležitost (narozeniny, výročí)…"></textarea>
+          </label>
+
+          <!-- Skryté honeypot pole proti spam botům -->
+          <div class="hp-field" aria-hidden="true">
+            <label>Web<input id="inp-website" type="text" tabindex="-1" autocomplete="off" /></label>
+          </div>
+
+          <div class="summary-bar">
+            <div class="summary-details">
+              <div class="summary-title" id="sum-title">Kulatá kytice · Střední (M) · Růžová & pastel</div>
+              <div class="summary-sub" id="sum-sub">Osobní vyzvednutí na prodejně · Orientační rozměr cca 30–35 cm</div>
+            </div>
+            <div class="summary-price">
+              <span>Celkem</span>
+              <strong id="sum-price">600 Kč</strong>
+            </div>
+          </div>
+
+          <div id="form-error" class="form-error hidden" role="alert"></div>
+
+          <button id="btn-submit" type="submit" class="btn-submit">
+            Odeslat nezávaznou objednávku
+          </button>
+          <p class="gdpr-note">
+            Odesláním souhlasíte se zpracováním uvedených kontaktních údajů výhradně za účelem vyřízení této objednávky.
+            Objednávka je závazná až po jejím potvrzení z našeho květinářství.
+          </p>
+        </section>
+      </form>
+
+      <!-- POTVRZENÍ PO ODESLÁNÍ -->
+      <section id="order-success" class="card success-card hidden">
+        <div class="success-badge">✓ Objednávka zařazena do fronty</div>
+        <h2>Děkujeme! Vaše číslo objednávky je <span id="ok-code" class="code-pill">OBJ-001</span></h2>
+        <p id="ok-estimate" class="success-lead"></p>
+
+        <div id="ok-summary" class="ok-summary"></div>
+
+        <p class="success-mail-note">
+          📧 Kopii objednávky vám za chvíli pošleme na e-mail <strong id="ok-email"></strong>.
+          Jakmile se na ni v květinářství podíváme, pošleme vám potvrzení (nebo se ozveme pro doladění detailů).
+        </p>
+
+        <button id="btn-new-order" type="button" class="btn-secondary">Vytvořit další objednávku</button>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Květinářství · Testovací beta verze online objednávek</span>
+    </footer>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

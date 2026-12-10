@@ -80,4 +80,10 @@ DEFAULT_SETTINGS = {
     "gdrive_failed_since_utc": "",
     "gdrive_last_error": "",
     "gdrive_next_retry_at_utc": "",
+    "orders_beta_enabled": "1",
+    "orders_cloud_url": "",
+    "orders_api_token": "",
+    "orders_busy_level": "normal",
+    "orders_last_sync_at": "",
+    "orders_last_sync_error": "",
 }
