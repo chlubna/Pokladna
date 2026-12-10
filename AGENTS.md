@@ -82,6 +82,10 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
    - **Automatická obnova certifikátu (platnost 366 dnů):** Přes `CAEET API JWT` (`RS256`, header `x5t#S256`) 21 dnů před expirací (ověřeno živě proti ostré produkční CA `https://ca.caeet.gov.cz/api`). Šifrované `.p12` soubory se zálohují i off-site do `gdrive:Pokladna-Backups/eet/`.
    - **Notifikace:** Na spořiči nad hodinami drobným písmem červeně + modře (certifikát ≤ 30 dnů před expirací / selhání obnovy; neodeslaná fronta > 6 h s odpočtem do 48 h). E-maily při selhání obnovy nebo frontě > 24 h chodí jen na `report_email_1` + napevno `chlubna@gmail.com` (nikdy na `report_email_2` účetní).
    - **Aktuální stav:** Na `POKLADNA` je nahraný ostrý certifikát `/opt/pokladna/config/eet/1063638471048.p12` (EIČ `CZ7555063439`, ID jednotky `551803`, platnost do `2027-12-09`), prostředí `production`, odesílání zatím vypnuté (`eet_enabled=0`) do spuštění ostré brány `trzbyeet.gov.cz` k 1. 1. 2027.
+9. **Online objednávkový systém (PoC / `β Objednávky` na Cloudflare Workers + D1):**
+   - **Veřejný web a cloudové API (100 % zdarma, 24/7):** Zdrojový kód v `web-orders/` (`src/worker.js`, `public/` + 3 ilustrační fotky `kulata.jpg`, `jednostranna.jpg`, `nastul.jpg`), nasazováno automaticky přes GitHub integraci pomocí kořenového `wrangler.jsonc`.
+   - **Cloudflare prostředí:** Worker `pokladna` na **`https://pokladna.chlubna.workers.dev`**, D1 databáze `kvetinarstvi-orders` (binding `DB`, ID `055aba37-80c6-458c-8550-a3540ebd3f91`), runtime secret `POS_API_TOKEN`. V Antigravity je nainstalovaný oficiální **Cloudflare MCP plugin** (`cloudflare_cloudflare`), přihlášený na účet `chlubna@gmail.com` — lze přes něj přímo kontrolovat/spravovat Worker i D1.
+   - **Synchronizace a modul v POS (`pokladna/orders_sync.py`, tabulka `orders`):** Bezpečný pull z `POKLADNA` každých 20 s přes HTTPS + Bearer token (žádné otevírání portů do obchodu). V UI nová záložka **`β Objednávky`** (vypínatelná v *Nastavení*), přepínač vytížení (`Klid do 30 min` / `Běžné do 1 hod` / `Špička do 3 hod`), zvukový gong (Web Audio API s tlačítkem *Ztišit*), nepřehlédnutelná pulzující karta přímo přes hodiny ve spořiči, přijetí/odmítnutí s komentářem + automatický e-mail zákazníkovi, tisk pracovního **lístku do dílny** na Epsonku (bez otevření šuplíku) a 1-klik **Namarkovat do pokladny** s vazbou `receipts.order_id`.
 
 ---
 
@@ -103,6 +107,7 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 - Off-site zálohy kódu: soukromý GitHub repozitář `git@github.com:chlubna/Pokladna.git` (včetně `AGENTS.md`, `docs/`, `static/fonts/InterVariable.ttf`, `.agents/skills/pokladna-ops/SKILL.md`, `deploy/nosleep.conf`, `deploy/apt-packages.txt`, systemd jednotek a `udev` pravidla).
 - Off-site zálohy DB a certifikátů: komprimované `.db.gz` s `PRAGMA quick_check` + `rclone` (`gdrive:Pokladna-Backups/` + `gdrive:Pokladna-Backups/eet/`, scope `drive.file`, retence DB 90 dní) napojený do `scripts/backup_db.py` a `pokladna-backup.service`.
 - Bezpečnost & Kiosk: whitelist `printer_device`, validace `eet_id_jednotky`, PIN rate-limit (5 pokusů / 30 s), půlnoční aktualizace `state.today`, hybridní offline svátky (`pokladna/namedays.py`), firewall `ufw` (Tailscale + LAN SSH/HTTP 80 + Avahi mDNS 5353/udp).
+- Online objednávky (PoC / `β Objednávky`): veřejný web `https://pokladna.chlubna.workers.dev` (Cloudflare Workers + D1 `kvetinarstvi-orders`, auto-deploy z GitHubu přes `wrangler.jsonc`), modul v POS (pull sync, gong, upozornění přes hodiny ve spořiči, přijetí/odmítnutí s e-mailem, tisk lístku do dílny, 1-klik namarkování), ověřený Cloudflare MCP plugin (`chlubna@gmail.com`).
 
 **Zbývá až těsně před ostrým provozem v květinářství:**
 1. Spustit čistý start databáze (vymazání zkušebních dokladů se zachováním všech nastavení, 4 kategorií, PINu, SMTP a EET certifikátu):
@@ -114,4 +119,4 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 
 **Ve frontě / budoucí rozšíření (viz `TODO_ZITRA.md`):**
 - Obousměrná integrace platebního terminálu **Ingenico Desk/3200 (Fio banka, IFSF)** — kompletní zadání v `docs/ingenico-ifsf-zadani.md`.
-- Jednoduchý online objednávkový systém kytic (web + modul v POS).
+- Rozšíření online objednávek z PoC do ostré verze (vlastní fotky, časové sloty, přesná rozvozová pásma v okolí Nové Paky, vlastní doména / SMTP, 1-klik WhatsApp).

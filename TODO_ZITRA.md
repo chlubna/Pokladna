@@ -21,9 +21,9 @@
 - [ ] **Obousměrná integrace platebního terminálu Ingenico Desk/3200 (Fio banka, protokol IFSF):**
   - Automatické předání částky po LAN (TCP/IP klient–server), sjednocená účtenka z Epsonky bez duplicitního lístku z terminálu, stavový automat `CREATED → PENDING → APPROVED / DECLINED / CANCELLED / UNVERIFIED` s recovery dotazem a raw audit logem.
   - Kompletní zadání viz `docs/ingenico-ifsf-zadani.md`.
-- [ ] **Jednoduchý online objednávkový systém kytic (web + modul v POS):**
-  - Lehký vlastní web (cca 10 druhů kytic, každá 3–5 parametrů: velikost, barva, vzkaz, cena) na free cloudu (např. Cloudflare Pages/Workers), aby fungoval i při vypnutém PC v obchodě.
-  - Výběr *Vyzvednutí na prodejně* vs. *Rozvoz* (pásmový ceník podle obcí v okolí Nové Paky) + časové sloty s minimálním předstihem a možností zavřít plný slot.
-  - Automatické stahování nových objednávek do nové záložky **Objednávky** v POS (`POKLADNA`) ve stavu *Čeká na potvrzení*.
-  - Semionline potvrzení / zamítnutí přímo z POS: automatický e-mail zákazníkovi (příp. s QR platbou u rozvozu) + tlačítko 1-klik **WhatsApp** (`wa.me`) s předvyplněnou zprávou.
-  - Tisk „lístku do dílny“ na Epsonce a 1-klik **Namarkovat do pokladny** při vyzvednutí/úhradě.
+- [x] **PoC: Online objednávkový systém kytic (`β Objednávky` + Cloudflare web):**
+  - Veřejný web **`https://pokladna.chlubna.workers.dev`** (`web-orders/` + kořenový `wrangler.jsonc`, Cloudflare Workers + D1 `kvetinarstvi-orders`, auto-deploy z GitHubu, ověřený Cloudflare MCP plugin `chlubna@gmail.com`).
+  - 3 vzorové druhy vazeb × 3 velikosti (300/600/1 000 Kč) × 3 barvy + 3 vzorová rozvozová pásma + živý štítek otevírací doby a vytížení (30 min / 1 h / 3 h).
+  - Záložka **`β Objednávky`** v POS: pull sync každých 20 s, zvukový gong, pulzující upozornění přes hodiny ve spořiči, přijetí/odmítnutí s komentářem + e-mail zákazníkovi, tisk **lístku do dílny** na Epsonku a 1-klik **Namarkovat do pokladny** (`order_id`).
+- [ ] **Další fáze online objednávek (po zpětné vazbě z provozu):**
+  - Vlastní fotky vazeb z květinářství, přesná rozvozová pásma dle obcí v okolí Nové Paky, denní časové sloty s možností zavřít plný slot, samostatné SMTP / vlastní doména, případně QR platba u rozvozu a 1-klik WhatsApp (`wa.me`).
