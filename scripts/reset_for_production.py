@@ -2,9 +2,15 @@
 """Jednorázový skript pro čistý start před ostrým provozem v květinářství.
 
 Vymaže veškeré zkušební transakční tabulky (doklady, položky, DPH souhrny,
-Z-uzávěrky, tiskové logy, EET frontu a auditní log) a vynuluje jejich čítače.
+Z-uzávěrky, tiskové logy, EET frontu, frontu online objednávek a auditní log)
+a vynuluje jejich čítače.
 Veškerá nastavení (`settings`), 4 kategorie (`categories`), PIN, SMTP, e-maily
 i EET certifikát zůstanou nedotčené.
+
+Pozn.: Pokud jsou zapnuté online objednávky (`β Objednávky`), je nutné před
+znovu spuštěním služby vymazat testovací záznamy také v Cloudflare D1 databázi
+`kvetinarstvi-orders` (`DELETE FROM orders;`), jinak se při dalším syncu
+stáhnou zpět do pokladny.
 
 Před vymazáním vždy vytvoří kompletní zálohu databáze.
 
@@ -43,6 +49,7 @@ TABLES_TO_WIPE = (
     "print_log",
     "audit_log",
     "email_outbox",
+    "orders",
 )
 
 TRANSIENT_SETTINGS_TO_RESET = (
@@ -53,6 +60,8 @@ TRANSIENT_SETTINGS_TO_RESET = (
     "gdrive_failed_since_utc",
     "gdrive_last_error",
     "gdrive_next_retry_at_utc",
+    "orders_last_sync_at",
+    "orders_last_sync_error",
 )
 
 
@@ -101,6 +110,7 @@ def main() -> int:
     # Znovu inicializuje schéma včetně všech triggerů neměnnosti
     Database(db_path=db.db_path, backup_dir=db.backup_dir)
     print("Hotovo! Transakční data jsou čistá, triggery neměnnosti obnoveny, nastavení zachováno.")
+    print("POZOR: Před startem vyčistěte také cloudovou D1 tabulku `orders` v Cloudflare (`kvetinarstvi-orders`), jinak se testovací objednávky stáhnou zpět!")
     return 0
 
 

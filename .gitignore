@@ -1,6 +1,11 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.venv/
+.local-test/
+.wrangler/
+.dev.vars
+node_modules/
 .env
 *.db
 *.db-wal

@@ -89,13 +89,20 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 
 ---
 
-## 4. Pravidla pro úpravy a nasazování (pro AI agenta)
+## 4. Pravidla pro úpravy, testování a nasazování (pro AI agenta)
 
-1. Změny zapisuj nejprve do lokálního workspace `C:\Users\chlub\.gemini\antigravity\scratch\pokladna` a poté nasazuj jedním příkazem přes `powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -CommitMessage "..."` (přenese soubory včetně `docs/` a `static/fonts/` přes `tar` + `ssh` do `/opt/pokladna/app`, **nejprve** spustí `pytest`, teprve po úspěchu restartuje `pokladna.service` a udělá `git commit` + `push` na Debianu).
-2. Cache-busting pro `static/styles.css` a `static/app.js` je **automatický** (podle `mtime` v `pokladna/main.py` + `Cache-Control: no-cache` na `index.html`), takže není nutné ručně zvedat `?v=XX`.
-3. Provozní příkazy (logy `journalctl`, diagnostika Epsonu, EET fronty, zálohy/obnovy DB) jsou uložené v projektovém skillu `.agents/skills/pokladna-ops/SKILL.md`.
-4. Ve Windows PowerShellu 5.1 nepoužívej lokálně `&&` (použij `;`) a u složitějších příkazů s uvozovkami posílej skript přes standardní vstup (`'...' | ssh -o BatchMode=yes pokladna@100.95.234.63 "python3 -"`).
-5. **Práce z jiného (polopracovního) notebooku:** Hlavní a jedinou vývojovou stanicí zůstává domácí Windows Pro PC `pc-obyvak` (odpadá instalace Antigravity/Tailscale/SSH klíčů na firemní NTB i synchronizace kódu mezi dvěma PC). Z notebooku na stejné domácí síti se připojuje vzdáleně na `pc-obyvak` přes vestavěnou **Vzdálenou plochu Windows (RDP / `mstsc`)** — na `pc-obyvak` stačí povolit RDP (ověřeno: Windows `Professional`); pokud by firemní NTB blokoval port 3389, záložní bezinstalační variantou přes prohlížeč je **Chrome Remote Desktop** (`remotedesktop.google.com`).
+1. **Vždy se před nasazením zeptat na cíl (test / produkce / oboje):**
+   - Před každým nasazením změn se uživatele explicitně zeptej, kam změny posíláme: **jen lokální test** (úpravy ve workspace + ověření na `localhost`), **produkce** (POS na Debianu přes `deploy.ps1` a/nebo web objednávek přes `git push` → Cloudflare auto-deploy), nebo **oboje**.
+   - **Nikdy netestovat prodej/tisk přímo na ostré pokladně** (`http://100.95.234.63`), jakmile je v obchodě — Tailscale URL slouží pro pasivní produkční kontrolu a nasazování.
+2. **Lokální testovací prostředí (end-to-end na Windows `pc-obyvak`):**
+   - Běží přímo nad stejným kódem ve workspace, ale se zcela oddělenými daty v `.local-test/` a `.wrangler/` (obě složky + `.venv/` a `.dev.vars` jsou v `.gitignore` a `deploy.ps1` je na produkci nepřenáší).
+   - Spouštění na vyžádání: `powershell -ExecutionPolicy Bypass -File .\scripts\run_local_test.ps1` nastartuje najednou lokální **web objednávek** (`http://127.0.0.1:8787`, `wrangler dev --local` + lokální D1) i **pokladnu** (`http://127.0.0.1:8000`, `uvicorn --reload`, `mock` tiskárna, vypnuté EET a SMTP, napojeno přes `local-dev-token` na lokální `8787`). Volitelně `-ResetDb` vyčistí obě lokální testovací databáze.
+   - Lokální testy na Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\test_local.ps1`.
+3. **Nasazení na produkci:** Změny zapisuj nejprve do lokálního workspace `C:\Users\chlub\.gemini\antigravity\scratch\pokladna` a poté (po odsouhlasení cíle) nasazuj jedním příkazem přes `powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -CommitMessage "..."` (přenese soubory včetně `docs/` a `static/fonts/` přes `tar` + `ssh` do `/opt/pokladna/app`, **nejprve** spustí `pytest`, teprve po úspěchu restartuje `pokladna.service` a udělá `git commit` + `push` na Debianu — pozor, `push` zároveň automaticky nasazuje `web-orders/` na Cloudflare Workers).
+4. Cache-busting pro `static/styles.css` a `static/app.js` je **automatický** (podle `mtime` v `pokladna/main.py` + `Cache-Control: no-cache` na `index.html`), takže není nutné ručně zvedat `?v=XX`.
+5. Provozní příkazy (logy `journalctl`, diagnostika Epsonu, EET fronty, zálohy/obnovy DB) jsou uložené v projektovém skillu `.agents/skills/pokladna-ops/SKILL.md`.
+6. Ve Windows PowerShellu 5.1 nepoužívej lokálně `&&` (použij `;`) a u složitějších příkazů s uvozovkami posílej skript přes standardní vstup (`'...' | ssh -o BatchMode=yes pokladna@100.95.234.63 "python3 -"`).
+7. **Práce z jiného (polopracovního) notebooku:** Hlavní a jedinou vývojovou stanicí zůstává domácí Windows Pro PC `pc-obyvak` (odpadá instalace Antigravity/Tailscale/SSH klíčů na firemní NTB i synchronizace kódu mezi dvěma PC). Z notebooku na stejné domácí síti se připojuje vzdáleně na `pc-obyvak` přes vestavěnou **Vzdálenou plochu Windows (RDP / `mstsc`)** — na `pc-obyvak` stačí povolit RDP (ověřeno: Windows `Professional`); pokud by firemní NTB blokoval port 3389, záložní bezinstalační variantou přes prohlížeč je **Chrome Remote Desktop** (`remotedesktop.google.com`).
 
 ---
 
@@ -111,12 +118,13 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 - Online objednávky (PoC / `β Objednávky`): veřejný web `https://pokladna.chlubna.workers.dev` (Cloudflare Workers + D1 `kvetinarstvi-orders`, auto-deploy z GitHubu přes `wrangler.jsonc`), modul v POS (pull sync, gong, upozornění přes hodiny ve spořiči, přijetí/odmítnutí s e-mailem, tisk lístku do dílny, 1-klik namarkování), ověřený Cloudflare MCP plugin (`chlubna@gmail.com`).
 
 **Zbývá až těsně před ostrým provozem v květinářství:**
-1. Spustit čistý start databáze (vymazání zkušebních dokladů se zachováním všech nastavení, 4 kategorií, PINu, SMTP a EET certifikátu):
+1. **Vyčistit frontu testovacích online objednávek v Cloudflare D1** (`kvetinarstvi-orders`: `DELETE FROM orders;` a vynulovat čítač objednávek v `sqlite_sequence` / `orders_seq`, pokud existuje — ještě **před** spuštěním `pokladna.service`, jinak je `orders_sync.py` stáhne zpět do pokladny).
+2. Spustit čistý start lokální SQLite databáze (vymazání zkušebních dokladů, uzávěrek, EET/e-mail fronty i lokální tabulky `orders` se zachováním všech nastavení, 4 kategorií, PINu, SMTP a EET certifikátu):
    - `sudo systemctl stop pokladna.service`
    - `/opt/pokladna/venv/bin/python /opt/pokladna/app/scripts/reset_for_production.py --yes-wipe-test-data`
    - `sudo systemctl start pokladna.service`
-2. Po převozu do květinářství nastavit na tamním routeru DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
-3. Před 1. 1. 2027 zapnout v *Nastavení* ostré odesílání EET 2.0 (`eet_enabled=1`).
+3. Po převozu do květinářství nastavit na tamním routeru DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
+4. Před 1. 1. 2027 zapnout v *Nastavení* ostré odesílání EET 2.0 (`eet_enabled=1`).
 
 **Ve frontě / budoucí rozšíření (viz `TODO_ZITRA.md`):**
 - Obousměrná integrace platebního terminálu **Ingenico Desk/3200 (Fio banka, IFSF)** — kompletní zadání v `docs/ingenico-ifsf-zadani.md`.

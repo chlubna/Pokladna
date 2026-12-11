@@ -12,7 +12,8 @@
 - [x] **Audit a provozní hardening před ostrým startem** — vyčlenění MPV poukazů mimo DPH a oprava přehledů/statistik bez dvojího započítání, zrušení ruční Z-uzávěrky v UI (jen X + automatické půlnoční Z), příprava DB na Ingenico (`payment_attempts`, karetní sloupce) a QR platby (`bank_transfer`, `order_id`), meziprocesové zámky `fcntl.flock`, `.p12` cache + záloha na Google Drive, komprimované `.db.gz` zálohy s `PRAGMA quick_check`, mutex + 3s timeout na Epson (`/dev/epson-tm-t88v`), hybridní offline svátky (`namedays.py`), půlnoční obnova `state.today`, whitelist `printer_device`, PIN rate-limit a `pytest` před restartem v `deploy.ps1`.
 
 ## Zbývá až před ostrým startem v obchodě
-- [ ] Spustit `scripts/reset_for_production.py --yes-wipe-test-data` (při zastavené `pokladna.service`).
+- [ ] **Vyčistit frontu testovacích online objednávek** — vymazat testovací objednávky z Cloudflare D1 databáze `kvetinarstvi-orders` (`DELETE FROM orders;`) ještě před startem `pokladna.service` (jinak je synchronizace stáhne zpět do pokladny).
+- [ ] Spustit `scripts/reset_for_production.py --yes-wipe-test-data` (při zastavené `pokladna.service` — vymaže zkušební doklady, uzávěrky, e-mail/EET frontu i lokální tabulku `orders`).
 - [x] `/etc/sudoers.d/pokladna-setup` — ponecháme beze změny pro pohodlné vzdálené updaty (pokladna je jen ve vnitřní síti za `ufw` + Tailscale).
 - [ ] Na routeru v květinářství nastavit DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
 - [ ] Před 1. 1. 2027 zapnout v Nastavení odesílání EET 2.0 (`eet_enabled=1`).
