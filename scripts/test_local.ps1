@@ -21,6 +21,8 @@ if (-not (Test-Path $VenvPython)) {
 
 Push-Location $ProjectRoot
 try {
+    $env:POKLADNA_BASE_DIR = Join-Path $ProjectRoot ".local-test\pytest-base"
+    $env:POKLADNA_APP_DIR = $ProjectRoot
     & $VenvPython -m pytest @PytestArgs
     exit $LASTEXITCODE
 }

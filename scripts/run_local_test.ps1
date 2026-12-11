@@ -28,7 +28,8 @@ $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $VenvPython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 $LocalBase = Join-Path $ProjectRoot ".local-test"
 $LocalLogs = Join-Path $LocalBase "logs"
-$WranglerCmd = Join-Path $LocalBase "wrangler\node_modules\.bin\wrangler.cmd"
+$LocalNodeExe = Join-Path $LocalBase "node\node.exe"
+$WorkerScript = Join-Path $PSScriptRoot "local_worker_server.mjs"
 $DevVarsPath = Join-Path $ProjectRoot ".dev.vars"
 $LocalToken = "local-dev-token"
 
@@ -36,14 +37,16 @@ if (-not $WebOnly -and -not (Test-Path $VenvPython)) {
     throw "Lokalni .venv neexistuje ($VenvPython)."
 }
 
-# Pridani standardni cesty Node.js do PATH, pokud neni v aktualni session
-$NodeDir = "C:\Program Files\nodejs"
-if ((Test-Path $NodeDir) -and ($env:Path -notlike "*$NodeDir*")) {
-    $env:Path = "$NodeDir;$env:Path"
+# Najdi node.exe (prednostne portable v .local-test\node, jinak systemovy)
+if (Test-Path $LocalNodeExe) {
+    $NodeExe = $LocalNodeExe
+} else {
+    $cmdNode = Get-Command node -ErrorAction SilentlyContinue
+    if ($cmdNode) { $NodeExe = $cmdNode.Source } else { $NodeExe = $null }
 }
 
-if (-not $PosOnly -and -not (Test-Path $WranglerCmd)) {
-    throw "Lokalni wrangler nebyl nalezen ($WranglerCmd)."
+if (-not $PosOnly -and -not $NodeExe) {
+    throw "Node.js nebyl nalezen ($LocalNodeExe ani v PATH)."
 }
 
 New-Item -ItemType Directory -Force -Path $LocalLogs | Out-Null
@@ -53,15 +56,17 @@ if (-not (Test-Path $DevVarsPath)) {
 }
 
 if ($ResetDb) {
-    Write-Host "==> Resetuji lokalni testovaci databaze (.local-test/data a .wrangler/state) ..." -ForegroundColor Yellow
+    Write-Host "==> Resetuji lokalni testovaci databaze (.local-test/data) ..." -ForegroundColor Yellow
     $posDataDir = Join-Path $LocalBase "data"
-    $wranglerStateDir = Join-Path $ProjectRoot ".wrangler\state"
     if (Test-Path $posDataDir) { Remove-Item -Path $posDataDir -Recurse -Force }
-    if (Test-Path $wranglerStateDir) { Remove-Item -Path $wranglerStateDir -Recurse -Force }
 }
 
 $env:POKLADNA_BASE_DIR = $LocalBase
 $env:POKLADNA_APP_DIR = $ProjectRoot
+$env:LOCAL_WEB_HOST = $BindHost
+$env:LOCAL_WEB_PORT = "$WebPort"
+$env:LOCAL_WEB_DB_PATH = Join-Path $LocalBase "data\web_orders.db"
+$env:POS_API_TOKEN = $LocalToken
 
 Push-Location $ProjectRoot
 $webProc = $null
@@ -69,9 +74,9 @@ try {
     if (-not $WebOnly) {
         Write-Host "==> Pripravuji lokalni testovaci databazi pokladny ($LocalBase\data\pokladna.db) ..." -ForegroundColor Cyan
         $initScript = @"
-from pokladna.db import init_db, set_settings
-init_db()
-set_settings({
+from pokladna.db import Database
+db = Database()
+for k, v in {
     'printer_mode': 'mock',
     'eet_enabled': '0',
     'smtp_host': '',
@@ -80,7 +85,8 @@ set_settings({
     'orders_beta_enabled': '1',
     'orders_cloud_url': 'http://127.0.0.1:$WebPort',
     'orders_api_token': '$LocalToken',
-})
+}.items():
+    db.set_setting(k, v)
 print('Lokalni test DB pripravena (mock tiskarna, EET vypnuto, napojeno na http://127.0.0.1:$WebPort).')
 "@
         $initScript | & $VenvPython -
@@ -97,23 +103,23 @@ print('Lokalni test DB pripravena (mock tiskarna, EET vypnuto, napojeno na http:
             if (-not $NoBrowser) {
                 Start-Process "http://127.0.0.1:$WebPort"
             }
-            & $WranglerCmd dev --local --ip $BindHost --port $WebPort
+            & $NodeExe $WorkerScript
             exit $LASTEXITCODE
         }
-        $webProc = Start-Process -FilePath $WranglerCmd `
-            -ArgumentList @("dev", "--local", "--ip", $BindHost, "--port", "$WebPort") `
+        $webProc = Start-Process -FilePath $NodeExe `
+            -ArgumentList @($WorkerScript) `
             -WorkingDirectory $ProjectRoot `
             -PassThru `
             -NoNewWindow `
             -RedirectStandardOutput $webOutLog `
             -RedirectStandardError $webErrLog
 
-        # Pockame chvili, nez Wrangler nastartuje
-        Start-Sleep -Seconds 3
+        # Pockame chvili, nez lokalni worker nastartuje
+        Start-Sleep -Seconds 1
         if ($webProc.HasExited) {
-            Write-Warning "Web objednavek (wrangler) se predcasne ukoncil. Posledni chyby:"
+            Write-Warning "Web objednavek se predcasne ukoncil. Posledni chyby:"
             if (Test-Path $webErrLog) { Get-Content $webErrLog -Tail 30 }
-            throw "Spusteni wrangler dev selhalo."
+            throw "Spusteni lokalniho webu objednavek selhalo."
         }
         Write-Host "    Web objednavek bezi (PID $($webProc.Id), log: $webOutLog)" -ForegroundColor Green
     }
