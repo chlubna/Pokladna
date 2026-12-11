@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from pokladna.db import Database
 from pokladna.main import create_app
+from pokladna.printer import PrinterService
 
 
 def _make_client(tmp_path: Path) -> TestClient:
@@ -51,7 +52,20 @@ def test_orders_demo_decision_ticket_and_receipt_link(tmp_path: Path) -> None:
     assert rd.json()["order"]["staff_comment"] == "Těšíme se v 15:00"
     assert rd.json()["new_count"] == 0
 
-    # 5. Tisk pracovního lístku do dílny (mock režim, bez daňového dokladu)
+    # 5a. Náhled pracovního lístku do dílny (bez tisku) a ověření CP852 pomlčky (30-35 cm místo 30?35 cm)
+    rp = client.get(f"/api/orders/{order['id']}/ticket-preview")
+    assert rp.status_code == 200
+    preview_only = rp.json()["preview_text"]
+    assert "LÍSTEK DO DÍLNY" in preview_only
+    assert "cca 30-35 cm" in preview_only
+    assert "–" not in preview_only
+
+    # 5b. Ověření ESC/POS CP852 kódování typografických znaků (nesmí produkovat '?')
+    raw = PrinterService._build_escpos_bytes("Rozměr: cca 30–35 cm — „Kulatá“…")
+    assert b"?" not in raw
+    assert b"30-35 cm" in raw
+
+    # 5c. Tisk pracovního lístku do dílny (mock režim, bez daňového dokladu)
     rt = client.post(f"/api/orders/{order['id']}/print-ticket")
     assert rt.status_code == 200
     preview = rt.json()["preview_text"]

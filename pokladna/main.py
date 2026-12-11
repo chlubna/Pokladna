@@ -946,6 +946,19 @@ def create_app(
             "email_result": email_res,
         }
 
+    @app.get("/api/orders/{order_id}/ticket-preview")
+    def preview_order_ticket(order_id: int) -> dict[str, Any]:
+        try:
+            order = database.get_order(order_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        settings = database.get_public_settings()
+        preview = format_order_ticket_text(order, shop=settings, width=settings["printer_width"])
+        return {
+            "preview_text": preview,
+            "driver": settings.get("printer_mode", "mock"),
+        }
+
     @app.post("/api/orders/{order_id}/print-ticket")
     def print_order_ticket(order_id: int) -> dict[str, Any]:
         try:

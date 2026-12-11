@@ -681,7 +681,23 @@
     </div>
   </div>
 
-  <!-- MODAL: Náhled účtenky / uzávěrky + Storno / Kopie -->
+  <!-- MODAL: Detail beta online objednávky -->
+  <div id="modal-order-detail" class="modal hidden">
+    <div class="modal-card modal-order-card">
+      <div class="modal-head">
+        <h3 id="od-title">Objednávka</h3>
+        <button class="modal-close" data-close="modal-order-detail">✕</button>
+      </div>
+      <div id="od-body" class="od-body"></div>
+      <label class="field-stack" style="margin-top: 12px;">
+        <span>Komentář pro zákazníka (odešle se v e-mailu při přijetí / odmítnutí)</span>
+        <textarea id="od-comment" rows="2" maxlength="400" placeholder="Např. Budeme se těšit v 15:00 / Omlouváme se, dnes máme plno…"></textarea>
+      </label>
+      <div id="od-actions" class="modal-actions od-actions"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: Náhled účtenky / uzávěrky / lístku do dílny + Storno / Kopie -->
   <div id="modal-preview" class="modal hidden">
     <div class="modal-card modal-preview-card">
       <div class="modal-head">
@@ -710,22 +726,6 @@
         <button class="pos-btn btn-secondary" data-close="modal-z-email">Zrušit</button>
         <button id="btn-z-email-confirm" class="pos-btn btn-primary">Odeslat e-mail</button>
       </div>
-    </div>
-  </div>
-
-  <!-- MODAL: Detail beta online objednávky -->
-  <div id="modal-order-detail" class="modal hidden">
-    <div class="modal-card modal-order-card">
-      <div class="modal-head">
-        <h3 id="od-title">Objednávka</h3>
-        <button class="modal-close" data-close="modal-order-detail">✕</button>
-      </div>
-      <div id="od-body" class="od-body"></div>
-      <label class="field-stack" style="margin-top: 12px;">
-        <span>Komentář pro zákazníka (odešle se v e-mailu při přijetí / odmítnutí)</span>
-        <textarea id="od-comment" rows="2" maxlength="400" placeholder="Např. Budeme se těšit v 15:00 / Omlouváme se, dnes máme plno…"></textarea>
-      </label>
-      <div id="od-actions" class="modal-actions od-actions"></div>
     </div>
   </div>
 

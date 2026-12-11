@@ -29,6 +29,37 @@ CMD_DOUBLE_H_ON = GS + b"!\x01"
 CMD_NORMAL_SIZE = GS + b"!\x00"
 CMD_CUT_PARTIAL = GS + b"V\x42\x03"
 
+# Typografické Unicode znaky, které nejsou v CP852 a při errors="replace" by se vytiskly jako '?'
+_PRINTER_CHAR_REPLACEMENTS = str.maketrans(
+    {
+        "\u2010": "-",   # hyphen
+        "\u2011": "-",   # non-breaking hyphen
+        "\u2012": "-",   # figure dash
+        "\u2013": "-",   # en-dash (např. 30–35 cm)
+        "\u2014": "-",   # em-dash
+        "\u2212": "-",   # minus sign
+        "\u2026": "...", # výpustka …
+        "\u201e": '"',   # česká dolní uvozovka „
+        "\u201c": '"',   # horní uvozovka “
+        "\u201d": '"',   # horní uvozovka ”
+        "\u00ab": '"',   # «
+        "\u00bb": '"',   # »
+        "\u2018": "'",   # ‘
+        "\u2019": "'",   # ’
+        "\u201a": "'",   # ‚
+        "\u00a0": " ",   # pevná mezera NBSP
+        "\u202f": " ",   # úzká pevná mezera
+        "\u2009": " ",   # tenká mezera
+        "\u2022": "-",   # odrážka •
+        "\u00b7": "-",   # střední tečka ·
+    }
+)
+
+
+def normalize_printer_text(text: str) -> str:
+    """Nahradí typografické znaky mimo CP852 (např. pomlčku '–' v 30–35 cm) za bezpečné ASCII znaky."""
+    return text.translate(_PRINTER_CHAR_REPLACEMENTS)
+
 
 def fmt_kc(halere: int) -> str:
     """Formátuje haléře na český formát (např. 12500 -> '125,00', celé -> '125 Kč' při celých)."""
@@ -270,7 +301,7 @@ def format_order_ticket_text(order: dict[str, Any], shop: dict[str, Any] | None 
     lines.append(dsep)
     lines.append(_center("NEJEDNÁ SE O DAŇOVÝ DOKLAD", width))
     lines.append("")
-    return "\n".join(lines)
+    return normalize_printer_text("\n".join(lines))
 
 
 def format_report_text(
@@ -439,7 +470,8 @@ class PrinterService:
     @staticmethod
     def _build_escpos_bytes(text: str, codepage: str = "cp852", open_drawer: bool = False, drawer_pin: int = 0) -> bytes:
         chunks = [CMD_INIT, CMD_CODEPAGE_PC852, CMD_ALIGN_LEFT]
-        for line in text.splitlines():
+        safe_text = normalize_printer_text(text)
+        for line in safe_text.splitlines():
             encoded = (line + "\n").encode(codepage, errors="replace")
             if line.startswith("CELKEM "):
                 chunks.extend([CMD_BOLD_ON, CMD_DOUBLE_H_ON, encoded, CMD_NORMAL_SIZE, CMD_BOLD_OFF])

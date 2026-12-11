@@ -2938,11 +2938,11 @@ async function decideOrder(orderId, status) {
 async function printOrderTicket(orderId) {
   try {
     const res = await api(`/api/orders/${orderId}/print-ticket`, { method: "POST" });
+    const title = res.driver === "mock" ? "Lístek do dílny (náhled)" : "Lístek do dílny";
+    openSimplePreviewModal(title, res.preview_text || "");
     if (res.status === "error") {
       showPrintErrorToast(res.error_message || "Chyba tisku lístku");
-    } else if (res.driver === "mock") {
-      openSimplePreviewModal("Lístek do dílny (náhled)", res.preview_text || "");
-    } else {
+    } else if (res.driver !== "mock") {
       showToast("Lístek do dílny vytištěn");
     }
   } catch (err) {
