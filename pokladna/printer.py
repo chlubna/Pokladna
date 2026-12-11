@@ -394,7 +394,7 @@ class PrintResult:
 class PrinterService:
     """Sjednocený přístup k tiskárně a pokladní zásuvce (se zámkem a timeoutem proti zaseknutí USB)."""
 
-    def __init__(self, io_timeout_sec: float = 3.0) -> None:
+    def __init__(self, io_timeout_sec: float = 5.0) -> None:
         self._io_lock = threading.Lock()
         self.io_timeout_sec = io_timeout_sec
 
@@ -420,6 +420,15 @@ class PrinterService:
                         written += n
                     except BlockingIOError:
                         continue
+                # Počkat na dokončení posledního USB URB (usblp_poll vrací writable až při wcomplete=1),
+                # jinak usblp_release() při os.close(fd) zabije probíhající přenos a vytiskne se jen začátek.
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Tiskárna nedokončila příjem dat (zkontrolujte papír nebo zapnutí).")
+                    _, writable, _ = select.select([], [fd], [], min(remaining, 0.5))
+                    if writable:
+                        break
             finally:
                 os.close(fd)
         else:
