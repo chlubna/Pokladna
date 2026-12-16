@@ -107,6 +107,78 @@ def _center(text: str, width: int) -> str:
     return (" " * pad) + text
 
 
+def _wrap_text(text: str, width: int) -> list[str]:
+    """Jednoduché zalomení dlouhého řádku po slovech na maximálně `width` znaků."""
+    text = text.strip()
+    if len(text) <= width:
+        return [text]
+    out: list[str] = []
+    cur = ""
+    for word in text.split(" "):
+        if not cur:
+            while len(word) > width:
+                out.append(word[:width])
+                word = word[width:]
+            cur = word
+        elif len(cur) + 1 + len(word) <= width:
+            cur = f"{cur} {word}"
+        else:
+            out.append(cur)
+            while len(word) > width:
+                out.append(word[:width])
+                word = word[width:]
+            cur = word
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _format_vat_lines(vat_rows: list[dict[str, Any]], width: int) -> list[str]:
+    """Formátuje rozpis DPH pro 80mm (42 zn.) i úzký 56–58mm papír (30–32 zn.)."""
+    if not vat_rows:
+        return []
+    out = ["Rozpis DPH:"]
+    if width >= 38:
+        out.append(_lr("Sazba    Základ       DPH", "Celkem", width))
+        for v in vat_rows:
+            rate_s = f"{v['vat_rate']:>2}%"
+            net_s = fmt_kc(v["net_halere"]).rjust(10)
+            vat_s = fmt_kc(v["vat_halere"]).rjust(9)
+            gross_s = fmt_kc(v["gross_halere"])
+            out.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
+        return out
+
+    # Úzký papír (56–58 mm, 30–32 znaků): kompaktní 1řádkový nebo 2řádkový rozpis bez ořezu
+    compact_rows: list[tuple[str, str, str, str]] = []
+    fits_one_line = True
+    for v in vat_rows:
+        rate_s = f"{v['vat_rate']:>2}%"
+        net_s = fmt_kc(v["net_halere"])
+        vat_s = fmt_kc(v["vat_halere"])
+        gross_s = fmt_kc(v["gross_halere"])
+        compact_rows.append((rate_s, net_s, vat_s, gross_s))
+        if len(f"{rate_s} {net_s} {vat_s}") + 1 + len(gross_s) > width:
+            fits_one_line = False
+
+    if fits_one_line:
+        out.append(_lr("DPH  Základ    Daň", "Celkem", width))
+        for rate_s, net_s, vat_s, gross_s in compact_rows:
+            left_part = f"{rate_s} {net_s.rjust(8)} {vat_s.rjust(6)}"
+            if len(left_part) + 1 + len(gross_s) > width:
+                left_part = f"{rate_s} {net_s} {vat_s}"
+            out.append(_lr(left_part, gross_s, width))
+    else:
+        for rate_s, net_s, vat_s, gross_s in compact_rows:
+            out.append(_lr(f"{rate_s} Celkem:", gross_s, width))
+            detail = f"  Zák:{net_s} DPH:{vat_s}"
+            if len(detail) <= width:
+                out.append(detail)
+            else:
+                out.append(_lr("  Základ:", net_s, width))
+                out.append(_lr("  DPH:", vat_s, width))
+    return out
+
+
 def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool = False) -> str:
     sep = "-" * width
     dsep = "=" * width
@@ -177,7 +249,11 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
         vat_tag = "(mimo DPH)" if is_voucher_it else f"({it['vat_rate']}%)"
         name = f"{label} {vat_tag}"
         total_str = fmt_kc_whole(it["total_halere"])
-        lines.append(_lr(name, total_str, width))
+        if width < 38 and len(name) + 1 + len(total_str) > width:
+            lines.extend(_wrap_text(name, width))
+            lines.append(_lr("", total_str, width))
+        else:
+            lines.append(_lr(name, total_str, width))
         if abs(int(it["quantity"])) != 1 or int(it["discount_halere"]) != 0:
             detail = f"  {it['quantity']} x {fmt_kc_whole(it['unit_price_halere'])}"
             if int(it["discount_halere"]) != 0:
@@ -223,15 +299,7 @@ def format_receipt_text(receipt: dict[str, Any], width: int = 42, is_copy: bool 
         lines.append(sep)
 
     vat_rows = receipt.get("vat_summary", [])
-    if vat_rows:
-        lines.append("Rozpis DPH:")
-        lines.append(_lr("Sazba    Základ       DPH", "Celkem", width))
-        for v in vat_rows:
-            rate_s = f"{v['vat_rate']:>2}%"
-            net_s = fmt_kc(v["net_halere"]).rjust(10)
-            vat_s = fmt_kc(v["vat_halere"]).rjust(9)
-            gross_s = fmt_kc(v["gross_halere"])
-            lines.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
+    lines.extend(_format_vat_lines(vat_rows, width))
     if has_voucher_item:
         lines.append("* Dárkový poukaz nepodléhá DPH")
 
@@ -249,7 +317,8 @@ def format_order_ticket_text(order: dict[str, Any], shop: dict[str, Any] | None 
     dsep = "=" * width
     lines: list[str] = []
     lines.append(dsep)
-    lines.append(_center("*** LÍSTEK DO DÍLNY (OBJEDNÁVKA) ***", width))
+    ticket_title = "*** LÍSTEK DO DÍLNY (OBJEDNÁVKA) ***" if width >= 36 else "*** LÍSTEK DO DÍLNY ***"
+    lines.append(_center(ticket_title, width))
     lines.append(_center(str(order.get("order_code") or f"#{order.get('id', '')}"), width))
     lines.append(dsep)
 
@@ -265,7 +334,8 @@ def format_order_ticket_text(order: dict[str, Any], shop: dict[str, Any] | None 
             for i in range(0, len(addr), width):
                 lines.append(addr[i : i + width])
     else:
-        lines.append(_lr("PŘEDÁNÍ:", "Vyzvednutí na prodejně", width))
+        pickup_label = "Vyzvednutí na prodejně" if width >= 32 else "Vyzvednutí prodejna"
+        lines.append(_lr("PŘEDÁNÍ:", pickup_label, width))
 
     lines.append(sep)
     lines.append(f"Vazba:   {str(order.get('bouquet_label', ''))[:width - 9]}")
@@ -362,31 +432,31 @@ def format_report_text(
     lines.append(_lr("CELKEM ZBOŽÍ (DPH):", fmt_kc_whole(goods_tot), width))
     lines.append(dsep)
     if voucher_sold != 0 or voucher_red != 0:
-        lines.append(_lr("Prodej poukazů (mimo DPH):", fmt_kc_whole(voucher_sold), width))
+        v_sold_lbl = "Prodej poukazů (mimo DPH):" if width >= 38 else "Prodej poukazů:"
+        lines.append(_lr(v_sold_lbl, fmt_kc_whole(voucher_sold), width))
         lines.append(_lr("Uplatněné poukazy:", fmt_kc_whole(voucher_red), width))
         lines.append(sep)
     lines.append(_lr("Přijato hotovost:", fmt_kc_whole(cash_h), width))
     lines.append(_lr("Přijato karta:", fmt_kc_whole(card_h), width))
     if voucher_sold != 0 or voucher_red != 0:
-        lines.append(_lr("Celkem přijato (kasa+karta):", fmt_kc_whole(received_h), width))
+        rec_lbl = "Celkem přijato (kasa+karta):" if width >= 38 else "Celkem přijato:"
+        lines.append(_lr(rec_lbl, fmt_kc_whole(received_h), width))
     lines.append(sep)
     vat_rows = summary.get("vat_summary", [])
-    if vat_rows:
-        lines.append("Rozpis DPH:")
-        lines.append(_lr("Sazba    Základ       DPH", "Celkem", width))
-        for v in vat_rows:
-            rate_s = f"{v['vat_rate']:>2}%"
-            net_s = fmt_kc(v["net_halere"]).rjust(10)
-            vat_s = fmt_kc(v["vat_halere"]).rjust(9)
-            gross_s = fmt_kc(v["gross_halere"])
-            lines.append(_lr(f"{rate_s} {net_s} {vat_s}", gross_s, width))
+    lines.extend(_format_vat_lines(vat_rows, width))
 
     if summary.get("category_summary"):
         lines.append(sep)
         lines.append("Podle druhů zboží:")
         for c in summary["category_summary"]:
             tag = " [mimo DPH]" if int(c.get("category_id") or 0) == VOUCHER_CATEGORY_ID else ""
-            lines.append(_lr(f"{c['category_name']}{tag} ({c['quantity']} ks)", fmt_kc_whole(c["total_halere"]), width))
+            cat_left = f"{c['category_name']}{tag} ({c['quantity']} ks)"
+            cat_right = fmt_kc_whole(c["total_halere"])
+            if width < 38 and len(cat_left) + 1 + len(cat_right) > width:
+                lines.extend(_wrap_text(cat_left, width))
+                lines.append(_lr("", cat_right, width))
+            else:
+                lines.append(_lr(cat_left, cat_right, width))
 
     lines.append(sep)
     lines.append("")
@@ -395,21 +465,27 @@ def format_report_text(
 
 def format_test_receipt(shop: dict[str, Any], width: int = 42) -> str:
     sep = "-" * width
+    ruler = ("1234567890" * ((width // 10) + 1))[:width]
     lines = [
         _center("*** TESTOVACÍ TISK ***", width),
         _center(shop.get("shop_name", "Květinářství"), width),
         sep,
         _lr("Čas:", datetime.now(LOCAL_TZ).strftime("%d.%m.%Y %H:%M:%S"), width),
         _lr("Šířka řádku:", f"{width} znaků", width),
+        ruler,
         sep,
         "Test české diakritiky (CP852):",
-        "Příliš žluťoučký kůň úpěl ďábelské ódy.",
-        "PŘÍLIŠ ŽLUŤOUČKÝ KŮŇ ÚPĚL ĎÁBELSKÉ ÓDY.",
-        "ěščřžýáíéúůďťň ĚŠČŘŽÝÁÍÉÚŮĎŤŇ",
-        sep,
-        _center("Epson TM-T88V + Virtuos C410", width),
-        "",
     ]
+    lines.extend(_wrap_text("Příliš žluťoučký kůň úpěl ďábelské ódy.", width))
+    lines.extend(_wrap_text("PŘÍLIŠ ŽLUŤOUČKÝ KŮŇ ÚPĚL ĎÁBELSKÉ ÓDY.", width))
+    lines.extend(
+        [
+            "ěščřžýáíéúůďťň ĚŠČŘŽÝÁÍÉÚŮĎŤŇ",
+            sep,
+            _center("Epson TM-T88V + Virtuos C410", width),
+            "",
+        ]
+    )
     return "\n".join(lines)
 
 

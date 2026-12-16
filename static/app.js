@@ -1547,7 +1547,9 @@ async function loadSettingsForm() {
     $("#set-printer-mode").value = s.printer_mode || "mock";
     $("#set-printer-device").value = s.printer_device || "/dev/epson-tm-t88v";
     $("#set-printer-codepage").value = s.printer_codepage || "cp852";
-    $("#set-printer-width").value = s.printer_width || 42;
+    const pwSel = $("#set-printer-width");
+    const pwVal = String(s.printer_width || 42);
+    pwSel.value = [...pwSel.options].some((o) => o.value === pwVal) ? pwVal : "42";
     $("#set-screensaver-min").value = String(s.screensaver_minutes ?? 5);
     $("#set-battery-warn-pct").value = String(s.battery_warn_percent ?? 50);
     refreshBatteryStatus();

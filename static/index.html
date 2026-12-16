@@ -364,7 +364,13 @@
               </label>
               <label>Zařízení (Linux)<input id="set-printer-device" type="text" /></label>
               <label>Kódování češtiny<input id="set-printer-codepage" type="text" /></label>
-              <label>Šířka (znaky/řádek)<input id="set-printer-width" type="number" min="32" max="48" /></label>
+              <label>Šířka papíru
+                <select id="set-printer-width">
+                  <option value="42">80 mm – standardní (42 znaků)</option>
+                  <option value="32">58 mm – úzký nouzový (32 znaků)</option>
+                  <option value="30">56/57 mm – extra úzký (30 znaků)</option>
+                </select>
+              </label>
             </div>
             <div class="btn-row" style="margin-top: 12px;">
               <button id="btn-test-print" class="pos-btn btn-secondary-sm">Testovací tisk</button>

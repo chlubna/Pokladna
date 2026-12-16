@@ -107,7 +107,7 @@ class SettingsUpdateIn(BaseModel):
     printer_mode: Literal["mock", "epson_usb"] | None = None
     printer_device: str | None = None
     printer_codepage: str | None = None
-    printer_width: int | None = Field(None, ge=32, le=48)
+    printer_width: int | None = Field(None, ge=30, le=48)
     drawer_pin: int | None = Field(None, ge=0, le=1)
     pin_protect_app: bool | None = None
     pin_protect_settings: bool | None = None
