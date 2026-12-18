@@ -15,7 +15,7 @@
 - [ ] **Vyčistit frontu testovacích online objednávek** — vymazat testovací objednávky z Cloudflare D1 databáze `kvetinarstvi-orders` (`DELETE FROM orders;`) ještě před startem `pokladna.service` (jinak je synchronizace stáhne zpět do pokladny).
 - [x] Spustit `scripts/reset_for_production.py --yes-wipe-test-data` (při zastavené `pokladna.service` — vymaže zkušební doklady, uzávěrky, e-mail/EET frontu i lokální tabulku `orders`) — provedeno 2026-12-17.
 - [x] `/etc/sudoers.d/pokladna-setup` — ponecháme beze změny pro pohodlné vzdálené updaty (pokladna je jen ve vnitřní síti za `ufw` + Tailscale).
-- [x] **Dokončit router Netgear R6400v2 (FreshTomato, vzdáleně přes `ssh -J pokladna@100.95.234.63 root@192.168.77.1`) po instalaci v květinářství:** (hotovo 2026-12-18; opraven `wisp_autoswitch.sh` na `aes` + vypnut cron, `wl0_nbw=20`, `wl0.1` 2.4 GHz ponecháno zapnuté)
+- [x] **Dokončit router Netgear R6400v2 (FreshTomato, vzdáleně přes `ssh -J pokladna@100.95.234.63 root@192.168.77.1`) po instalaci v květinářství:** (hotovo 2026-12-18; opraven `wisp_autoswitch.sh` na `aes`, `wl0_nbw=20`, `wl0.1` 2.4 GHz ponecháno zapnuté; následně přepnuto na API failover `deploy/wisp_autoswitch.sh` se 4 pozicemi `wisp_ap_1..4`)
   - [x] Vypnout vzdálenou webovou správu z WAN (`remote_management=0`, port `8080` zavřen).
   - [x] Přepnout LAN podsíť z `192.168.1.0/24` na `192.168.77.0/24` (ověřeno: platební terminál se chytil sám).
   - [x] Nastavit statické DHCP rezervace pro `POKLADNA` (`6C:4B:90:A4:1A:33` → `192.168.77.50`) a `Redmi-Pad-SE` (`96:97:88:B8:50:60` → `192.168.77.3`).

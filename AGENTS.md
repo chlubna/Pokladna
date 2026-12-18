@@ -121,15 +121,12 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
 - Off-site zálohy DB a certifikátů: komprimované `.db.gz` s `PRAGMA quick_check` + `rclone` (`gdrive:Pokladna-Backups/` + `gdrive:Pokladna-Backups/eet/`, scope `drive.file`, retence DB 90 dní) napojený do `scripts/backup_db.py` a `pokladna-backup.service`.
 - Bezpečnost & Kiosk: whitelist `printer_device`, validace `eet_id_jednotky`, PIN rate-limit (5 pokusů / 30 s), půlnoční aktualizace `state.today`, hybridní offline svátky (`pokladna/namedays.py`), firewall `ufw` (Tailscale + LAN SSH/HTTP 80 + Avahi mDNS 5353/udp).
 - Online objednávky (PoC / `β Objednávky`): veřejný web `https://pokladna.chlubna.workers.dev` (Cloudflare Workers + D1 `kvetinarstvi-orders`, auto-deploy z GitHubu přes `wrangler.jsonc`), modul v POS (pull sync, gong, upozornění přes hodiny ve spořiči, přijetí/odmítnutí s e-mailem, tisk lístku do dílny, 1-klik namarkování), ověřený Cloudflare MCP plugin (`chlubna@gmail.com`).
+- Čistý start lokální DB & router v obchodě: `scripts/reset_for_production.py --yes-wipe-test-data` proveden 2026-12-17; Netgear R6400v2 dokončen 2026-12-18 (LAN `192.168.77.0/24`, `remote_management=0`, DHCP rezervace `POKLADNA` `192.168.77.50` a `Redmi-Pad-SE` `192.168.77.3`, zálohy `.cfg`, WISP API failover).
 
 **Zbývá až těsně před ostrým provozem v květinářství:**
 1. **Vyčistit frontu testovacích online objednávek v Cloudflare D1** (`kvetinarstvi-orders`: `DELETE FROM orders;` a vynulovat čítač objednávek v `sqlite_sequence` / `orders_seq`, pokud existuje — ještě **před** spuštěním `pokladna.service`, jinak je `orders_sync.py` stáhne zpět do pokladny).
-2. Spustit čistý start lokální SQLite databáze (vymazání zkušebních dokladů, uzávěrek, EET/e-mail fronty i lokální tabulky `orders` se zachováním všech nastavení, 4 kategorií, PINu, SMTP a EET certifikátu):
-   - `sudo systemctl stop pokladna.service`
-   - `/opt/pokladna/venv/bin/python /opt/pokladna/app/scripts/reset_for_production.py --yes-wipe-test-data`
-   - `sudo systemctl start pokladna.service`
-3. Po převozu do květinářství nastavit na tamním routeru DHCP rezervaci pro MAC `6c:4b:90:a4:1a:33`.
-4. Před 1. 1. 2027 zapnout v *Nastavení* ostré odesílání EET 2.0 (`eet_enabled=1`).
+2. Až dorazí nový platební terminál, nastavit mu statickou DHCP rezervaci na routeru (současný `81799919` běží na dynamickém DHCP `192.168.77.9`).
+3. Před 1. 1. 2027 zapnout v *Nastavení* ostré odesílání EET 2.0 (`eet_enabled=1`).
 
 **Ve frontě / budoucí rozšíření (viz `TODO_ZITRA.md`):**
 - Obousměrná integrace platebního terminálu **Ingenico Desk/3200 (Fio banka, IFSF)** — kompletní zadání v `docs/ingenico-ifsf-zadani.md`.
