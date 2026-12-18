@@ -15,8 +15,13 @@ Tento soubor (`AGENTS.md`) slouží jako trvalá paměť projektu pro všechny n
   - **Tailscale (trvalá vzdálená správa i po převozu do obchodu):** IP `100.95.234.63` (`pokladna.tailbf4054.ts.net`), účet `chlubna@gmail.com`, expirace klíče vypnutá (*No expiry*).
   - **SSH bez hesla z tohoto Windows PC (`pc-obyvak`):** klíč `C:\Users\chlub\.ssh\id_ed25519` nahraný do `/home/pokladna/.ssh/authorized_keys` (`ssh pokladna@100.95.234.63`).
   - **Sudo:** Aktivní `/etc/sudoers.d/pokladna-setup` (`NOPASSWD: ALL`) — záměrně ponecháváme i v ostrém provozu pro pohodlné vzdálené updaty (pokladna je jen ve vnitřní síti za `ufw` + Tailscale).
-  - **Lokální síť (LAN):** `enp1s0f0` (MAC `6c:4b:90:a4:1a:33`), spravuje `NetworkManager`, aktuálně doma DHCP `192.168.50.124/24` + běží `avahi-daemon` (`http://pokladna.local`).
-  - *Proč ponecháno DHCP:* V květinářství může být jiná podsíť routeru — s DHCP se Lenovo po převozu hned připojí a pevná IP se pak nastaví jako DHCP rezervace na routeru v obchodě pro MAC `6c:4b:90:a4:1a:33`.
+  - **Lokální síť (LAN) a router v obchodě:**
+    - **Router:** Netgear R6400v2 (FreshTomato `2026.5 K26ARM USB AIO-128K`), LAN podsíť **`192.168.77.0/24`**, brána **`192.168.77.1`**, WAN remote management vypnutý (`remote_management=0`).
+    - **SSH na router (pouze přes jump host):** `ssh -J pokladna@100.95.234.63 root@192.168.77.1` *(pozor: FreshTomato má `shlimit` na portu 22 — dávkuj příkazy do jednoho SSH spojení)*.
+    - **Statické DHCP rezervace:** `POKLADNA` `enp1s0f0` (`6C:4B:90:A4:1A:33`) → **`192.168.77.50`** (+ `avahi-daemon` `http://pokladna.local`), `Redmi-Pad-SE` (`96:97:88:B8:50:60`) → **`192.168.77.3`**. Platební terminál zůstává na dynamickém DHCP do výměny za nový.
+    - **Wi-Fi:** `eth1` (`wl0`, 2,4 GHz, 20 MHz, WPA2-AES) jako WISP klient na `paskalwlan` (kanál 8); `eth2` (5 GHz, kanál 36) a virtuální `wl0.1` (2,4 GHz — **ponechat zapnutou** pro 2,4 GHz zařízení) jako AP `netis`.
+    - **Zálohy `.cfg` routeru (mimo Git!):** `C:\Users\chlub\.gemini\antigravity\backups\netgear-r6400v2-freshtomato-*.cfg` a `/opt/pokladna/backups/` (`chmod 600`).
+    - **Automatický WISP failover & offline hlášení:** V *Nastavení* pokladny jsou 4 pozice `wisp_ap_1..4` (SSID + heslo v pořadí priority). Router si je každé 2 minuty stahuje přes `GET http://192.168.77.50/api/router/wisp-list` (`Authorization: Bearer <token>`, omezeno na IP `192.168.77.1`, prostý text `SSID<TAB>HESLO`) do `/tmp/wisp_ap_list` (RAM cache + fallback na 3 pevné sítě v NVRAM). Čistá šablona bez hesel/tokenu je v `deploy/wisp_autoswitch.sh` (nikdy nevolá `nvram commit`, návrat na 1. síť každých 30 min). Při výměně routeru stačí nastavit LAN `192.168.77.1`, sladit `wisp_api_token` ↔ SQLite `wisp_router_token` a u jiného firmwaru (OpenWrt/MikroTik) upravit jen `scan_ssids` a `switch_to`. Pokladna zároveň 1×/min testuje TCP `1.1.1.1:53` / `8.8.8.8:53` a při výpadku **≥ 15 min** zobrazí upozornění v horní liště i ve spořiči.
 
 ---
 
