@@ -403,6 +403,15 @@
                 <small id="battery-status-hint" class="muted-note" style="margin-top:4px;"></small>
               </label>
             </div>
+            <div class="toggle-list" style="margin-top: 14px;">
+              <label class="toggle-item"><input type="checkbox" id="set-show-post-sale-cash" /> Zobrazovat částku po platbě hotově (zavře se po zavření šuplíku)</label>
+              <label class="toggle-item"><input type="checkbox" id="set-show-post-sale-card" /> Zobrazovat částku po platbě kartou (pro opis do terminálu)</label>
+            </div>
+            <div class="form-grid" style="margin-top: 8px;">
+              <label class="span2">Doba zobrazení částky u karty (sekundy)
+                <input id="set-post-sale-card-sec" type="number" min="3" max="120" step="1" value="20" />
+              </label>
+            </div>
           </div>
 
           <div class="card">
@@ -761,9 +770,18 @@
         <span>Důvod storna</span>
         <input id="storno-reason" type="text" placeholder="Např. překlep, vrácení zboží…" />
       </label>
-      <div class="modal-actions">
-        <button class="pos-btn btn-secondary" data-close="modal-storno">Zrušit</button>
-        <button id="btn-storno-confirm" class="pos-btn btn-danger">Vystavit storno doklad</button>
+      <div class="storno-pay-actions">
+        <button id="btn-storno-confirm-print" class="pos-btn btn-danger btn-storno-tall" type="button">
+          <span>S TISKEM</span>
+          <small id="storno-print-sub">vytiskne storno</small>
+        </button>
+        <button id="btn-storno-confirm-noprint" class="pos-btn btn-noprint-danger btn-storno-tall" type="button">
+          <span>BEZ TISKU</span>
+          <small id="storno-noprint-sub">uloží bez papíru</small>
+        </button>
+      </div>
+      <div class="modal-actions" style="margin-top: 10px;">
+        <button class="pos-btn btn-secondary btn-card-cancel-wide" data-close="modal-storno" type="button">Zrušit</button>
       </div>
     </div>
   </div>

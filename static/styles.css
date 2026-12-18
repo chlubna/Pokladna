@@ -1540,6 +1540,56 @@ html, body {
   color: var(--slate-500, #64748b);
 }
 
+.modal-cash-done-card.is-card {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+
+.modal-cash-done-card.is-card .cash-done-label,
+.modal-cash-done-card.is-card .cash-done-sub {
+  color: #1e40af;
+}
+
+.modal-cash-done-card.is-card .cash-done-amount {
+  color: #1d4ed8;
+}
+
+.storno-pay-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.btn-storno-tall {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 64px;
+  padding: 10px 12px;
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.btn-storno-tall small {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.btn-noprint-danger {
+  background: #fff1f2;
+  color: #be123c;
+  border: 2px solid #fda4af;
+  border-bottom-width: 4px;
+}
+
+.btn-noprint-danger:active {
+  transform: translateY(1px);
+}
+
 .voucher-max-banner {
   text-align: center;
   margin-bottom: 12px;

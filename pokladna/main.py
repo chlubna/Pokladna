@@ -73,6 +73,7 @@ class OrderBusyIn(BaseModel):
 
 class StornoIn(BaseModel):
     reason: str = Field("", max_length=200)
+    print_receipt: bool = True
 
 
 class ZReportEmailIn(BaseModel):
@@ -124,6 +125,9 @@ class SettingsUpdateIn(BaseModel):
     smtp_from: str | None = None
     screensaver_minutes: int | None = Field(None, ge=0, le=120)
     battery_warn_percent: int | None = Field(None, ge=0, le=100)
+    show_post_sale_cash: bool | None = None
+    show_post_sale_card: bool | None = None
+    post_sale_card_seconds: int | None = Field(None, ge=3, le=120)
     eet_enabled: bool | None = None
     eet_env: Literal["playground", "production"] | None = None
     eet_eic: str | None = None
@@ -393,23 +397,32 @@ def create_app(
         settings = database.get_public_settings()
         preview = format_receipt_text(storno, width=settings["printer_width"], is_copy=False)
         open_drawer = abs(int(storno.get("cash_paid_halere") or 0)) > 0
-        pr = printer_svc.print_text(preview, settings, open_drawer=open_drawer)
-        database.log_print(
-            doc_kind="RECEIPT",
-            ref_id=storno["id"],
-            is_copy=False,
-            driver=pr.driver,
-            status=pr.status,
-            preview_text=preview,
-            error_message=pr.error_message,
-        )
         storno["preview_text"] = preview
-        storno["print_result"] = {
-            "driver": pr.driver,
-            "status": pr.status,
-            "drawer_opened": pr.drawer_opened,
-            "error_message": pr.error_message,
-        }
+        if body.print_receipt:
+            pr = printer_svc.print_text(preview, settings, open_drawer=open_drawer)
+            database.log_print(
+                doc_kind="RECEIPT",
+                ref_id=storno["id"],
+                is_copy=False,
+                driver=pr.driver,
+                status=pr.status,
+                preview_text=preview,
+                error_message=pr.error_message,
+            )
+            storno["print_result"] = {
+                "driver": pr.driver,
+                "status": pr.status,
+                "drawer_opened": pr.drawer_opened,
+                "error_message": pr.error_message,
+            }
+        else:
+            drawer_res = printer_svc.open_drawer(settings) if open_drawer else None
+            storno["print_result"] = {
+                "driver": drawer_res.driver if drawer_res else settings.get("printer_mode", "mock"),
+                "status": drawer_res.status if (drawer_res and drawer_res.status == "error") else "skipped",
+                "drawer_opened": bool(drawer_res and drawer_res.drawer_opened),
+                "error_message": drawer_res.error_message if drawer_res else None,
+            }
         return storno
 
     @app.post("/api/receipts/{receipt_id}/reprint")

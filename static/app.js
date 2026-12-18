@@ -296,6 +296,7 @@ function closeModal(id) {
 }
 
 let cashDonePollTimer = null;
+let cashDoneCountdownTimer = null;
 let cashDonePollInFlight = false;
 let cashDonePollToken = 0;
 
@@ -305,21 +306,32 @@ function stopCashDoneDrawerPoll() {
     clearTimeout(cashDonePollTimer);
     cashDonePollTimer = null;
   }
+  if (cashDoneCountdownTimer !== null) {
+    clearInterval(cashDoneCountdownTimer);
+    cashDoneCountdownTimer = null;
+  }
   cashDonePollInFlight = false;
 }
 
-function openCashDoneModal(receipt) {
+function openCashDoneModal(receipt, method = "cash") {
   const modal = $("#modal-cash-done");
-  if (!modal) return;
+  const card = modal?.querySelector(".modal-cash-done-card");
+  if (!modal || !card) return;
   stopCashDoneDrawerPoll();
 
-  const cashPaidH = Number(receipt.cash_paid_halere || 0);
+  const isCard = method === "card";
+  const paidH = Number((isCard ? receipt.card_paid_halere : receipt.cash_paid_halere) || 0);
   const totalH = Number(receipt.total_halere || 0);
   const voucherH = Number(receipt.voucher_redeemed_halere || 0);
 
+  card.classList.toggle("is-card", isCard);
   $("#cash-done-receipt-no").textContent = `Doklad ${receipt.receipt_no || ""}`.trim();
-  $("#cash-done-label").textContent = voucherH > 0 ? "DOPLATEK HOTOVĚ" : "HOTOVĚ";
-  $("#cash-done-amount").textContent = fmtKcWhole(cashPaidH);
+  if (isCard) {
+    $("#cash-done-label").textContent = voucherH > 0 ? "DOPLATEK KARTOU" : "KARTOU";
+  } else {
+    $("#cash-done-label").textContent = voucherH > 0 ? "DOPLATEK HOTOVĚ" : "HOTOVĚ";
+  }
+  $("#cash-done-amount").textContent = fmtKcWhole(paidH);
 
   const subEl = $("#cash-done-sub");
   if (voucherH > 0) {
@@ -331,17 +343,34 @@ function openCashDoneModal(receipt) {
   }
 
   const hintEl = $("#cash-done-hint");
+  modal.onclick = () => closeModal("modal-cash-done");
+  modal.classList.remove("hidden");
+
+  const token = cashDonePollToken;
+
+  if (isCard) {
+    const rawSec = parseInt(state.settings.post_sale_card_seconds ?? 20, 10);
+    let remaining = Number.isFinite(rawSec) ? Math.min(120, Math.max(3, rawSec)) : 20;
+    hintEl.textContent = `Zavře se za ${remaining} s • klepněte`;
+    cashDoneCountdownTimer = setInterval(() => {
+      if (token !== cashDonePollToken) return;
+      remaining -= 1;
+      if (remaining <= 0) {
+        closeModal("modal-cash-done");
+        return;
+      }
+      hintEl.textContent = `Zavře se za ${remaining} s • klepněte`;
+    }, 1000);
+    return;
+  }
+
   const drawerOpened = Boolean(receipt.print_result?.drawer_opened);
   const isMock = receipt.print_result?.driver === "mock";
   hintEl.textContent =
     drawerOpened && !isMock ? "Zavřete šuplík nebo klepněte" : "Klepněte pro zavření";
 
-  modal.onclick = () => closeModal("modal-cash-done");
-  modal.classList.remove("hidden");
-
   // Sledování zavření šuplíku (čekáme nejdřív na seenOpen=true, aby se modál nezavřel ještě během tisku před pulzem ESC p)
   if (isMock) return;
-  const token = cashDonePollToken;
   const deadline = Date.now() + 180000;
   let seenOpen = false;
 
@@ -1131,8 +1160,20 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
         loadReports();
       }
 
-      if (paymentMethod === "cash" && Number(receipt.cash_paid_halere || 0) > 0 && !receipt.duplicate_ignored) {
-        openCashDoneModal(receipt);
+      if (!receipt.duplicate_ignored) {
+        if (
+          paymentMethod === "cash" &&
+          Number(receipt.cash_paid_halere || 0) > 0 &&
+          state.settings.show_post_sale_cash !== false
+        ) {
+          openCashDoneModal(receipt, "cash");
+        } else if (
+          paymentMethod === "card" &&
+          Number(receipt.card_paid_halere || 0) > 0 &&
+          state.settings.show_post_sale_card !== false
+        ) {
+          openCashDoneModal(receipt, "card");
+        }
       }
 
       const changeNote =
@@ -1300,11 +1341,16 @@ function openStornoModal(receipt) {
       warnEl.classList.add("hidden");
     }
   }
+  const hasCash = Math.abs(Number(receipt.cash_paid_halere || 0)) > 0;
+  const pSub = $("#storno-print-sub");
+  const npSub = $("#storno-noprint-sub");
+  if (pSub) pSub.textContent = hasCash ? "doklad + šuplík" : "vytiskne storno";
+  if (npSub) npSub.textContent = hasCash ? "jen šuplík" : "uloží bez papíru";
   $("#storno-reason").value = "";
   $("#modal-storno").classList.remove("hidden");
 }
 
-async function confirmStorno() {
+async function confirmStorno(printReceipt = true) {
   if (state.isSubmittingStorno) return;
   const id = state.stornoReceiptId;
   const reason = $("#storno-reason").value.trim();
@@ -1323,7 +1369,7 @@ async function confirmStorno() {
     const storno = await api(`/api/receipts/${id}/storno`, {
       method: "POST",
       headers: pin ? { "X-POS-PIN": pin } : {},
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, print_receipt: printReceipt }),
     });
     if (storno.print_result?.status === "error") {
       showPrintErrorToast(`Vystaveno storno ${storno.receipt_no}`, {
@@ -1693,6 +1739,9 @@ async function loadSettingsForm() {
     pwSel.value = [...pwSel.options].some((o) => o.value === pwVal) ? pwVal : "42";
     $("#set-screensaver-min").value = String(s.screensaver_minutes ?? 5);
     $("#set-battery-warn-pct").value = String(s.battery_warn_percent ?? 50);
+    $("#set-show-post-sale-cash").checked = s.show_post_sale_cash !== false;
+    $("#set-show-post-sale-card").checked = s.show_post_sale_card !== false;
+    $("#set-post-sale-card-sec").value = String(s.post_sale_card_seconds ?? 20);
     refreshBatteryStatus();
     updateBatteryHint();
     $("#set-pin-app").checked = !!s.pin_protect_app;
@@ -1794,6 +1843,9 @@ async function saveSettings() {
     printer_width: parseInt($("#set-printer-width").value || "42", 10),
     screensaver_minutes: parseInt($("#set-screensaver-min").value || "0", 10),
     battery_warn_percent: parseInt($("#set-battery-warn-pct").value || "0", 10),
+    show_post_sale_cash: $("#set-show-post-sale-cash").checked,
+    show_post_sale_card: $("#set-show-post-sale-card").checked,
+    post_sale_card_seconds: Math.min(120, Math.max(3, parseInt($("#set-post-sale-card-sec").value || "20", 10) || 20)),
     pin_protect_app: $("#set-pin-app").checked,
     pin_protect_settings: $("#set-pin-settings").checked,
     pin_protect_storno: $("#set-pin-storno").checked,
@@ -2038,7 +2090,8 @@ function wireEvents() {
   };
 
   // Storno potvrzení
-  $("#btn-storno-confirm").onclick = confirmStorno;
+  $("#btn-storno-confirm-print").onclick = () => confirmStorno(true);
+  $("#btn-storno-confirm-noprint").onclick = () => confirmStorno(false);
 
   // Odeslání Z-uzávěrky e-mailem
   $("#btn-z-email-confirm").onclick = confirmZEmail;
