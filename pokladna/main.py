@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hmac
 import io
 import json
 import logging
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -140,6 +141,14 @@ class SettingsUpdateIn(BaseModel):
     orders_beta_enabled: bool | None = None
     orders_cloud_url: str | None = None
     orders_api_token: str | None = None
+    wisp_ap_1_ssid: str | None = Field(None, max_length=64)
+    wisp_ap_1_psk: str | None = Field(None, max_length=128)
+    wisp_ap_2_ssid: str | None = Field(None, max_length=64)
+    wisp_ap_2_psk: str | None = Field(None, max_length=128)
+    wisp_ap_3_ssid: str | None = Field(None, max_length=64)
+    wisp_ap_3_psk: str | None = Field(None, max_length=128)
+    wisp_ap_4_ssid: str | None = Field(None, max_length=64)
+    wisp_ap_4_psk: str | None = Field(None, max_length=128)
     categories: list[CategoryUpdateIn] | None = None
 
 
@@ -885,6 +894,30 @@ def create_app(
     @app.get("/api/outbox/status")
     def get_outbox_status() -> dict[str, Any]:
         return outbox_svc.get_status_summary()
+
+    @app.get("/api/router/wisp-list")
+    def get_router_wisp_list(
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ) -> PlainTextResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in ("192.168.77.1", "127.0.0.1", "::1", "testclient"):
+            raise HTTPException(status_code=403, detail="Přístup povolen pouze z routeru.")
+        all_settings = database.get_all_settings()
+        expected = all_settings.get("wisp_router_token", "").strip()
+        provided = ""
+        if authorization and authorization.lower().startswith("bearer "):
+            provided = authorization[7:].strip()
+        if not expected or not provided or not hmac.compare_digest(expected, provided):
+            raise HTTPException(status_code=401, detail="Neplatný token.")
+        lines: list[str] = []
+        for idx in range(1, 5):
+            ssid = all_settings.get(f"wisp_ap_{idx}_ssid", "").replace("\t", "").replace("\r", "").replace("\n", "").strip()
+            psk = all_settings.get(f"wisp_ap_{idx}_psk", "").replace("\t", "").replace("\r", "").replace("\n", "").strip()
+            if ssid and psk:
+                lines.append(f"{ssid}\t{psk}")
+        body = ("\n".join(lines) + "\n") if lines else ""
+        return PlainTextResponse(body, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/outbox/process")
     def process_outbox_now() -> dict[str, Any]:

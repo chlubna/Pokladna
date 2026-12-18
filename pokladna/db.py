@@ -715,6 +715,15 @@ class Database:
             "orders_busy_level": s.get("orders_busy_level", "normal") or "normal",
             "orders_last_sync_at": s.get("orders_last_sync_at", ""),
             "orders_last_sync_error": s.get("orders_last_sync_error", ""),
+            "wisp_router_token_set": bool(s.get("wisp_router_token", "")),
+            "wisp_ap_1_ssid": s.get("wisp_ap_1_ssid", ""),
+            "wisp_ap_1_psk_set": bool(s.get("wisp_ap_1_psk", "")),
+            "wisp_ap_2_ssid": s.get("wisp_ap_2_ssid", ""),
+            "wisp_ap_2_psk_set": bool(s.get("wisp_ap_2_psk", "")),
+            "wisp_ap_3_ssid": s.get("wisp_ap_3_ssid", ""),
+            "wisp_ap_3_psk_set": bool(s.get("wisp_ap_3_psk", "")),
+            "wisp_ap_4_ssid": s.get("wisp_ap_4_ssid", ""),
+            "wisp_ap_4_psk_set": bool(s.get("wisp_ap_4_psk", "")),
         }
 
     def verify_pin(self, pin: str) -> bool:
@@ -797,19 +806,38 @@ class Database:
             "orders_cloud_url",
             "orders_api_token",
             "orders_busy_level",
+            "wisp_ap_1_ssid",
+            "wisp_ap_1_psk",
+            "wisp_ap_2_ssid",
+            "wisp_ap_2_psk",
+            "wisp_ap_3_ssid",
+            "wisp_ap_3_psk",
+            "wisp_ap_4_ssid",
+            "wisp_ap_4_psk",
+        }
+        secret_keys = {
+            "smtp_password",
+            "eet_cert_password",
+            "orders_api_token",
+            "wisp_ap_1_psk",
+            "wisp_ap_2_psk",
+            "wisp_ap_3_psk",
+            "wisp_ap_4_psk",
         }
         utc_now, _, _ = now_timestamps()
         with self.transaction() as conn:
             for key, raw_val in settings_patch.items():
                 if key not in allowed_keys:
                     continue
-                if key in ("smtp_password", "eet_cert_password", "orders_api_token") and str(raw_val).strip() == "":
+                if key in secret_keys and str(raw_val).strip() == "":
                     # Prázdné pole hesla zachová stávající uložené heslo
                     continue
                 if isinstance(raw_val, bool):
                     val = "1" if raw_val else "0"
                 else:
                     val = str(raw_val).strip()
+                if key.startswith("wisp_ap_"):
+                    val = val.replace("\t", "").replace("\r", "").replace("\n", "")
                 if key == "printer_mode" and val not in ("mock", "epson_usb"):
                     raise ValueError("Neplatný režim tiskárny.")
                 if key == "printer_device" and not re.fullmatch(r"/dev/(epson-tm-t88v|usb/lp\d+)", val):
@@ -822,6 +850,13 @@ class Database:
                     "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES (?, ?, ?)",
                     (key, val, utc_now),
                 )
+            for idx in range(1, 5):
+                sk = f"wisp_ap_{idx}_ssid"
+                if sk in settings_patch and str(settings_patch[sk]).strip() == "":
+                    conn.execute(
+                        "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES (?, ?, ?)",
+                        (f"wisp_ap_{idx}_psk", "", utc_now),
+                    )
 
             if categories is not None:
                 if len(categories) != 4:

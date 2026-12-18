@@ -1850,6 +1850,24 @@ async function loadSettingsForm() {
         : "API token zatím není nastaven (po nasazení Cloudflare Workeru vložte URL i token)";
     }
 
+    for (let i = 1; i <= 4; i++) {
+      const ssidEl = $(`#set-wisp-${i}-ssid`);
+      const pskEl = $(`#set-wisp-${i}-psk`);
+      if (ssidEl) ssidEl.value = s[`wisp_ap_${i}_ssid`] || "";
+      if (pskEl) {
+        pskEl.value = "";
+        pskEl.placeholder = s[`wisp_ap_${i}_psk_set`]
+          ? "uloženo (prázdné = zachovat)"
+          : "zadejte heslo Wi-Fi";
+      }
+    }
+    const wispHint = $("#wisp-router-hint");
+    if (wispHint) {
+      wispHint.textContent = s.wisp_router_token_set
+        ? "Synchronizace s routerem je aktivní (chráněno tokenem + IP routeru)."
+        : "Token pro router zatím není nastaven.";
+    }
+
     const catWrap = $("#settings-categories");
     catWrap.innerHTML = "";
     for (const c of data.categories) {
@@ -1940,6 +1958,14 @@ async function saveSettings() {
     orders_beta_enabled: $("#set-orders-beta-enabled").checked,
     orders_cloud_url: $("#set-orders-cloud-url").value.trim(),
     orders_api_token: $("#set-orders-api-token").value,
+    wisp_ap_1_ssid: $("#set-wisp-1-ssid").value.trim(),
+    wisp_ap_1_psk: $("#set-wisp-1-psk").value,
+    wisp_ap_2_ssid: $("#set-wisp-2-ssid").value.trim(),
+    wisp_ap_2_psk: $("#set-wisp-2-psk").value,
+    wisp_ap_3_ssid: $("#set-wisp-3-ssid").value.trim(),
+    wisp_ap_3_psk: $("#set-wisp-3-psk").value,
+    wisp_ap_4_ssid: $("#set-wisp-4-ssid").value.trim(),
+    wisp_ap_4_psk: $("#set-wisp-4-psk").value,
     categories,
   };
 
@@ -1953,6 +1979,10 @@ async function saveSettings() {
       sessionStorage.setItem("pokladna_session_unlocked", "1");
     }
     await bootstrap();
+    for (let i = 1; i <= 4; i++) {
+      const pskEl = $(`#set-wisp-${i}-psk`);
+      if (pskEl) pskEl.value = "";
+    }
     showToast("Nastavení uloženo");
   } catch (err) {
     showToast(err.message, { error: true });

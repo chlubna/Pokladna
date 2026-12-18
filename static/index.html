@@ -505,6 +505,24 @@
             <div id="orders-token-hint" class="muted-note" style="margin-top: 6px; font-size: 12px;"></div>
           </div>
 
+          <div class="card span2">
+            <h3>Záložní Wi-Fi routeru (WISP)</h3>
+            <p class="muted-note" style="margin: 0 0 10px; font-size: 12px;">
+              Router si seznam stahuje automaticky každé 2 minuty v tomto pořadí (1. má nejvyšší přednost, při návratu po 30 min se vrací na 1.). Vyžaduje 2,4 GHz + WPA2. Smazáním názvu (SSID) pozici vypnete.
+            </p>
+            <div class="form-grid">
+              <label>1. Primární Wi-Fi (SSID)<input id="set-wisp-1-ssid" type="text" maxlength="64" placeholder="např. paskalwlan" /></label>
+              <label>1. Heslo<input id="set-wisp-1-psk" type="password" maxlength="128" placeholder="ponechte prázdné pro zachování" /></label>
+              <label>2. Záloha (SSID)<input id="set-wisp-2-ssid" type="text" maxlength="64" placeholder="např. hotspot manželky" /></label>
+              <label>2. Heslo<input id="set-wisp-2-psk" type="password" maxlength="128" placeholder="ponechte prázdné pro zachování" /></label>
+              <label>3. Záloha (SSID)<input id="set-wisp-3-ssid" type="text" maxlength="64" placeholder="např. AndroidAP" /></label>
+              <label>3. Heslo<input id="set-wisp-3-psk" type="password" maxlength="128" placeholder="ponechte prázdné pro zachování" /></label>
+              <label>4. Záloha (SSID)<input id="set-wisp-4-ssid" type="text" maxlength="64" placeholder="např. NET1" /></label>
+              <label>4. Heslo<input id="set-wisp-4-psk" type="password" maxlength="128" placeholder="ponechte prázdné pro zachování" /></label>
+            </div>
+            <div id="wisp-router-hint" class="muted-note" style="margin-top: 6px; font-size: 12px;"></div>
+          </div>
+
           <div class="settings-save-bar">
             <button id="btn-save-settings" class="pos-btn btn-primary">Uložit všechna nastavení</button>
           </div>

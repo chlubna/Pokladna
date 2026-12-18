@@ -714,3 +714,55 @@ def test_receipts_migration_and_legacy_fk_repair(tmp_path: Path):
     assert r1.json()["cash_paid_halere"] == 10000
 
 
+def test_router_wisp_list_endpoint_and_settings(tmp_path: Path):
+    db = Database(db_path=tmp_path / "wisp.db", backup_dir=tmp_path / "backups")
+    app = create_app(db=db, start_eet_worker=False)
+    tc = TestClient(app)
+
+    # Bez tokenu v DB -> 401
+    assert tc.get("/api/router/wisp-list").status_code == 401
+
+    # Nastav token a 2 sítě přes update_settings
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES ('wisp_router_token', 'tok-secret-123', '2026-01-01')"
+        )
+    r_upd = tc.put(
+        "/api/settings",
+        headers={"X-POS-PIN": "1234"},
+        json={
+            "wisp_ap_1_ssid": "paskalwlan",
+            "wisp_ap_1_psk": "pass1",
+            "wisp_ap_2_ssid": "AndroidAP",
+            "wisp_ap_2_psk": "pass2",
+            "wisp_ap_3_ssid": "OnlySsid",
+            "wisp_ap_3_psk": "",
+        },
+    )
+    assert r_upd.status_code == 200, r_upd.text
+
+    # Špatný token -> 401
+    assert tc.get("/api/router/wisp-list", headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+    # Správný token -> vrací jen kompletní řádky v pořadí
+    r_ok = tc.get("/api/router/wisp-list", headers={"Authorization": "Bearer tok-secret-123"})
+    assert r_ok.status_code == 200
+    assert r_ok.text == "paskalwlan\tpass1\nAndroidAP\tpass2\n"
+
+    # Prázdné heslo při dalším uložení zachová stávající; smazání SSID vyčistí i heslo
+    r_upd2 = tc.put(
+        "/api/settings",
+        headers={"X-POS-PIN": "1234"},
+        json={
+            "wisp_ap_1_ssid": "paskalwlan",
+            "wisp_ap_1_psk": "",
+            "wisp_ap_2_ssid": "",
+            "wisp_ap_2_psk": "",
+        },
+    )
+    assert r_upd2.status_code == 200
+    r_ok2 = tc.get("/api/router/wisp-list", headers={"Authorization": "Bearer tok-secret-123"})
+    assert r_ok2.text == "paskalwlan\tpass1\n"
+
+
+

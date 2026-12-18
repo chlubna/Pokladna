@@ -86,4 +86,13 @@ DEFAULT_SETTINGS = {
     "orders_busy_level": "normal",
     "orders_last_sync_at": "",
     "orders_last_sync_error": "",
+    "wisp_router_token": "",
+    "wisp_ap_1_ssid": "",
+    "wisp_ap_1_psk": "",
+    "wisp_ap_2_ssid": "",
+    "wisp_ap_2_psk": "",
+    "wisp_ap_3_ssid": "",
+    "wisp_ap_3_psk": "",
+    "wisp_ap_4_ssid": "",
+    "wisp_ap_4_psk": "",
 }
