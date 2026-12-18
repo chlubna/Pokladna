@@ -523,8 +523,9 @@
             <div id="wisp-router-hint" class="muted-note" style="margin-top: 6px; font-size: 12px;"></div>
           </div>
 
-          <div class="settings-save-bar">
-            <button id="btn-save-settings" class="pos-btn btn-primary">Uložit všechna nastavení</button>
+          <div id="settings-save-bar" class="settings-save-bar">
+            <span id="settings-dirty-badge" class="settings-dirty-badge hidden">Neuložené změny</span>
+            <button id="btn-save-settings" class="pos-btn btn-primary" type="button">Uložit všechna nastavení</button>
           </div>
         </div>
       </section>
@@ -772,6 +773,22 @@
       <div class="modal-actions">
         <button class="pos-btn btn-secondary" data-close="modal-z-email">Zrušit</button>
         <button id="btn-z-email-confirm" class="pos-btn btn-primary">Odeslat e-mail</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Neuložené změny v nastavení -->
+  <div id="modal-unsaved-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="unsaved-settings-title">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3 id="unsaved-settings-title">Neuložené změny</h3>
+        <button class="modal-close" data-close="modal-unsaved-settings" type="button">✕</button>
+      </div>
+      <p class="muted-note">V nastavení máte neuložené změny. Chcete je před odchodem uložit?</p>
+      <div class="unsaved-settings-actions">
+        <button id="btn-unsaved-save" class="pos-btn btn-primary" type="button">Uložit a odejít</button>
+        <button id="btn-unsaved-discard" class="pos-btn btn-danger" type="button">Odejít bez uložení</button>
+        <button id="btn-unsaved-stay" class="pos-btn btn-secondary" data-close="modal-unsaved-settings" type="button">Zůstat v nastavení</button>
       </div>
     </div>
   </div>

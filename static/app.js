@@ -29,6 +29,10 @@ const state = {
   unlockedPin: null,
   pinResolver: null,
   pinBuffer: "",
+  // Sledování neuložených změn v Nastavení
+  settingsSnapshot: null,
+  isSavingSettings: false,
+  unsavedSettingsResolver: null,
   // Reporty
   reportMode: "today",
   zKindFilter: "ALL",
@@ -240,6 +244,7 @@ function canSafelyAutoReloadUi() {
   if (!state.pendingUiReload) return false;
   if (!state.screensaverActive) return false;
   if (state.cart.length > 0) return false;
+  if (hasUnsavedSettings()) return false;
   if (state.isSubmittingSale || state.isSubmittingStorno || state.isSubmittingZ) return false;
   const anyModalOpen = $$(".modal").some((m) => !m.classList.contains("hidden"));
   if (anyModalOpen) return false;
@@ -358,6 +363,11 @@ function closeModal(id) {
     const r = state.pinResolver;
     state.pinResolver = null;
     r(null);
+  }
+  if (id === "modal-unsaved-settings" && state.unsavedSettingsResolver) {
+    const r = state.unsavedSettingsResolver;
+    state.unsavedSettingsResolver = null;
+    r("stay");
   }
 }
 
@@ -1776,8 +1786,100 @@ function openSimplePreviewModal(title, text, onReprint = null, onEmail = null, r
 
 /* ==================== NASTAVENÍ ==================== */
 
+function isSettingsViewOpen() {
+  const view = $("#view-settings");
+  const content = $("#settings-content");
+  return !!(view && view.classList.contains("active") && content && !content.classList.contains("hidden"));
+}
+
+function collectSettingsPayload() {
+  const categories = $$("#settings-categories .cat-edit-row").map((row) => ({
+    id: parseInt(row.dataset.catId, 10),
+    name: row.querySelector(".cat-name").value.trim(),
+    vat_rate: parseInt(row.querySelector(".cat-vat").value, 10),
+    color: row.querySelector(".cat-color").value,
+  }));
+
+  return {
+    shop_name: $("#set-shop-name").value.trim(),
+    shop_owner: $("#set-shop-owner").value.trim(),
+    shop_premise: $("#set-shop-premise").value.trim(),
+    shop_address: $("#set-shop-address").value.trim(),
+    shop_phone: $("#set-shop-phone").value.trim(),
+    shop_ico: $("#set-shop-ico").value.trim(),
+    shop_dic: $("#set-shop-dic").value.trim(),
+    receipt_footer: $("#set-receipt-footer").value.trim(),
+    printer_mode: $("#set-printer-mode").value,
+    printer_device: $("#set-printer-device").value.trim(),
+    printer_codepage: $("#set-printer-codepage").value.trim(),
+    printer_width: parseInt($("#set-printer-width").value || "42", 10),
+    screensaver_minutes: parseInt($("#set-screensaver-min").value || "0", 10),
+    battery_warn_percent: parseInt($("#set-battery-warn-pct").value || "0", 10),
+    show_post_sale_cash: $("#set-show-post-sale-cash").checked,
+    show_post_sale_card: $("#set-show-post-sale-card").checked,
+    post_sale_card_seconds: Math.min(120, Math.max(3, parseInt($("#set-post-sale-card-sec").value || "20", 10) || 20)),
+    pin_protect_app: $("#set-pin-app").checked,
+    pin_protect_settings: $("#set-pin-settings").checked,
+    pin_protect_storno: $("#set-pin-storno").checked,
+    report_email_1: $("#set-email-1").value.trim(),
+    report_email_2: $("#set-email-2").value.trim(),
+    stats_email_enabled: $("#set-stats-email-enabled").checked,
+    smtp_host: $("#set-smtp-host").value.trim(),
+    smtp_port: parseInt($("#set-smtp-port").value || "465", 10),
+    smtp_user: $("#set-smtp-user").value.trim(),
+    smtp_password: $("#set-smtp-pass").value,
+    eet_enabled: $("#set-eet-enabled").checked,
+    eet_auto_renew: $("#set-eet-auto-renew").checked,
+    eet_env: $("#set-eet-env").value,
+    eet_eic: $("#set-eet-eic").value.trim(),
+    eet_id_jednotky: $("#set-eet-id-jednotky").value.trim(),
+    eet_id_pokl: $("#set-eet-id-pokl").value.trim(),
+    eet_renew_days_before: parseInt($("#set-eet-renew-days").value || "21", 10),
+    eet_cert_password: $("#set-eet-cert-pass").value,
+    orders_beta_enabled: $("#set-orders-beta-enabled").checked,
+    orders_cloud_url: $("#set-orders-cloud-url").value.trim(),
+    orders_api_token: $("#set-orders-api-token").value,
+    wisp_ap_1_ssid: $("#set-wisp-1-ssid").value.trim(),
+    wisp_ap_1_psk: $("#set-wisp-1-psk").value,
+    wisp_ap_2_ssid: $("#set-wisp-2-ssid").value.trim(),
+    wisp_ap_2_psk: $("#set-wisp-2-psk").value,
+    wisp_ap_3_ssid: $("#set-wisp-3-ssid").value.trim(),
+    wisp_ap_3_psk: $("#set-wisp-3-psk").value,
+    wisp_ap_4_ssid: $("#set-wisp-4-ssid").value.trim(),
+    wisp_ap_4_psk: $("#set-wisp-4-psk").value,
+    categories,
+  };
+}
+
+function hasUnsavedSettings() {
+  if (!isSettingsViewOpen() || state.settingsSnapshot === null) return false;
+  return JSON.stringify(collectSettingsPayload()) !== state.settingsSnapshot;
+}
+
+function updateSettingsDirtyUI() {
+  const dirty = hasUnsavedSettings();
+  const bar = $("#settings-save-bar");
+  const badge = $("#settings-dirty-badge");
+  if (bar) bar.classList.toggle("is-dirty", dirty);
+  if (badge) badge.classList.toggle("hidden", !dirty);
+}
+
+function markSettingsClean() {
+  state.settingsSnapshot = JSON.stringify(collectSettingsPayload());
+  updateSettingsDirtyUI();
+}
+
+function askUnsavedSettings() {
+  return new Promise((resolve) => {
+    state.unsavedSettingsResolver = resolve;
+    $("#modal-unsaved-settings").classList.remove("hidden");
+  });
+}
+
 async function openSettingsView() {
   if (state.settings.pin_protect_settings && !state.unlockedPin) {
+    state.settingsSnapshot = null;
+    updateSettingsDirtyUI();
     $("#settings-locked").classList.remove("hidden");
     $("#settings-content").classList.add("hidden");
     const pin = await askPin("PIN pro vstup do Nastavení");
@@ -1888,8 +1990,11 @@ async function loadSettingsForm() {
 
     $("#db-wal-info").textContent = `SQLite režim: ${String(data.journal_mode || "").toUpperCase()}`;
     renderBackupList(data.backups || []);
+    markSettingsClean();
   } catch (err) {
     state.unlockedPin = null;
+    state.settingsSnapshot = null;
+    updateSettingsDirtyUI();
     $("#settings-locked").classList.remove("hidden");
     $("#settings-content").classList.add("hidden");
     showToast(err.message, { error: true });
@@ -1912,62 +2017,12 @@ function renderBackupList(backups) {
 }
 
 async function saveSettings() {
-  const categories = $$("#settings-categories .cat-edit-row").map((row) => ({
-    id: parseInt(row.dataset.catId, 10),
-    name: row.querySelector(".cat-name").value.trim(),
-    vat_rate: parseInt(row.querySelector(".cat-vat").value, 10),
-    color: row.querySelector(".cat-color").value,
-  }));
+  if (state.isSavingSettings) return false;
+  state.isSavingSettings = true;
+  const saveBtn = $("#btn-save-settings");
+  if (saveBtn) saveBtn.disabled = true;
 
-  const payload = {
-    shop_name: $("#set-shop-name").value.trim(),
-    shop_owner: $("#set-shop-owner").value.trim(),
-    shop_premise: $("#set-shop-premise").value.trim(),
-    shop_address: $("#set-shop-address").value.trim(),
-    shop_phone: $("#set-shop-phone").value.trim(),
-    shop_ico: $("#set-shop-ico").value.trim(),
-    shop_dic: $("#set-shop-dic").value.trim(),
-    receipt_footer: $("#set-receipt-footer").value.trim(),
-    printer_mode: $("#set-printer-mode").value,
-    printer_device: $("#set-printer-device").value.trim(),
-    printer_codepage: $("#set-printer-codepage").value.trim(),
-    printer_width: parseInt($("#set-printer-width").value || "42", 10),
-    screensaver_minutes: parseInt($("#set-screensaver-min").value || "0", 10),
-    battery_warn_percent: parseInt($("#set-battery-warn-pct").value || "0", 10),
-    show_post_sale_cash: $("#set-show-post-sale-cash").checked,
-    show_post_sale_card: $("#set-show-post-sale-card").checked,
-    post_sale_card_seconds: Math.min(120, Math.max(3, parseInt($("#set-post-sale-card-sec").value || "20", 10) || 20)),
-    pin_protect_app: $("#set-pin-app").checked,
-    pin_protect_settings: $("#set-pin-settings").checked,
-    pin_protect_storno: $("#set-pin-storno").checked,
-    report_email_1: $("#set-email-1").value.trim(),
-    report_email_2: $("#set-email-2").value.trim(),
-    stats_email_enabled: $("#set-stats-email-enabled").checked,
-    smtp_host: $("#set-smtp-host").value.trim(),
-    smtp_port: parseInt($("#set-smtp-port").value || "465", 10),
-    smtp_user: $("#set-smtp-user").value.trim(),
-    smtp_password: $("#set-smtp-pass").value,
-    eet_enabled: $("#set-eet-enabled").checked,
-    eet_auto_renew: $("#set-eet-auto-renew").checked,
-    eet_env: $("#set-eet-env").value,
-    eet_eic: $("#set-eet-eic").value.trim(),
-    eet_id_jednotky: $("#set-eet-id-jednotky").value.trim(),
-    eet_id_pokl: $("#set-eet-id-pokl").value.trim(),
-    eet_renew_days_before: parseInt($("#set-eet-renew-days").value || "21", 10),
-    eet_cert_password: $("#set-eet-cert-pass").value,
-    orders_beta_enabled: $("#set-orders-beta-enabled").checked,
-    orders_cloud_url: $("#set-orders-cloud-url").value.trim(),
-    orders_api_token: $("#set-orders-api-token").value,
-    wisp_ap_1_ssid: $("#set-wisp-1-ssid").value.trim(),
-    wisp_ap_1_psk: $("#set-wisp-1-psk").value,
-    wisp_ap_2_ssid: $("#set-wisp-2-ssid").value.trim(),
-    wisp_ap_2_psk: $("#set-wisp-2-psk").value,
-    wisp_ap_3_ssid: $("#set-wisp-3-ssid").value.trim(),
-    wisp_ap_3_psk: $("#set-wisp-3-psk").value,
-    wisp_ap_4_ssid: $("#set-wisp-4-ssid").value.trim(),
-    wisp_ap_4_psk: $("#set-wisp-4-psk").value,
-    categories,
-  };
+  const payload = collectSettingsPayload();
 
   try {
     await api("/api/settings", {
@@ -1979,23 +2034,62 @@ async function saveSettings() {
       sessionStorage.setItem("pokladna_session_unlocked", "1");
     }
     await bootstrap();
+    for (const id of ["#set-smtp-pass", "#set-eet-cert-pass", "#set-orders-api-token"]) {
+      const el = $(id);
+      if (el) el.value = "";
+    }
+    if (payload.smtp_password) {
+      const hint = $("#smtp-pass-hint");
+      if (hint) hint.textContent = "SMTP heslo je uložené";
+    }
+    if (payload.orders_api_token) {
+      const tokHint = $("#orders-token-hint");
+      if (tokHint) tokHint.textContent = "API token je uložený";
+    }
     for (let i = 1; i <= 4; i++) {
       const pskEl = $(`#set-wisp-${i}-psk`);
-      if (pskEl) pskEl.value = "";
+      if (pskEl) {
+        if (payload[`wisp_ap_${i}_psk`]) {
+          pskEl.placeholder = "uloženo (prázdné = zachovat)";
+        }
+        pskEl.value = "";
+      }
     }
+    markSettingsClean();
     showToast("Nastavení uloženo");
+    return true;
   } catch (err) {
     showToast(err.message, { error: true });
+    return false;
+  } finally {
+    state.isSavingSettings = false;
+    if (saveBtn) saveBtn.disabled = false;
   }
 }
 
 /* ==================== NAVIGACE & EVENTY ==================== */
 
-async function switchView(viewName) {
+async function switchView(viewName, opts = {}) {
+  const alreadyInSettings = !!$("#view-settings")?.classList.contains("active");
+  if (viewName === "settings" && alreadyInSettings && hasUnsavedSettings()) {
+    return;
+  }
+  if (!opts.force && viewName !== "settings" && hasUnsavedSettings()) {
+    if (state.unsavedSettingsResolver) return;
+    const choice = await askUnsavedSettings();
+    if (choice === "stay") return;
+    if (choice === "save") {
+      const ok = await saveSettings();
+      if (!ok) return;
+    }
+  }
+
   $$(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.view === viewName));
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewName}`));
   if (viewName !== "settings") {
     state.unlockedPin = null;
+    state.settingsSnapshot = null;
+    updateSettingsDirtyUI();
   }
   if (state.pendingSalePromise && (viewName === "receipts" || viewName === "reports")) {
     await state.pendingSalePromise;
@@ -2169,7 +2263,7 @@ function wireEvents() {
     lockBtn.onclick = async () => {
       sessionStorage.removeItem("pokladna_session_unlocked");
       state.unlockedPin = null;
-      switchView("pos");
+      await switchView("pos", { force: true });
       await ensureAppSessionUnlocked();
     };
   }
@@ -2321,6 +2415,35 @@ function wireEvents() {
   // Nastavení
   $("#btn-unlock-settings").onclick = openSettingsView;
   $("#btn-save-settings").onclick = saveSettings;
+  const settingsContent = $("#settings-content");
+  if (settingsContent) {
+    settingsContent.addEventListener("input", updateSettingsDirtyUI);
+    settingsContent.addEventListener("change", updateSettingsDirtyUI);
+  }
+  const btnUnsavedSave = $("#btn-unsaved-save");
+  if (btnUnsavedSave) {
+    btnUnsavedSave.onclick = () => {
+      const r = state.unsavedSettingsResolver;
+      state.unsavedSettingsResolver = null;
+      closeModal("modal-unsaved-settings");
+      if (r) r("save");
+    };
+  }
+  const btnUnsavedDiscard = $("#btn-unsaved-discard");
+  if (btnUnsavedDiscard) {
+    btnUnsavedDiscard.onclick = () => {
+      const r = state.unsavedSettingsResolver;
+      state.unsavedSettingsResolver = null;
+      closeModal("modal-unsaved-settings");
+      if (r) r("discard");
+    };
+  }
+  window.addEventListener("beforeunload", (e) => {
+    if (hasUnsavedSettings()) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
   $("#btn-test-print").onclick = async () => {
     try {
       const res = await api("/api/printer/test", {
