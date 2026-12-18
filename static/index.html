@@ -548,6 +548,19 @@
     </div>
   </div>
 
+  <!-- MODAL: Hotovostní platba uložena (velká částka, zavře se po zavření šuplíku nebo klepnutím) -->
+  <div id="modal-cash-done" class="modal hidden modal-cash-done-backdrop" role="dialog" aria-modal="true" aria-labelledby="cash-done-amount">
+    <div class="modal-card modal-cash-done-card modal-emerald-frame">
+      <div class="cash-done-body">
+        <div id="cash-done-receipt-no" class="cash-done-receipt-no">Doklad</div>
+        <div id="cash-done-label" class="cash-done-label">HOTOVĚ</div>
+        <strong id="cash-done-amount" class="cash-done-amount">0 Kč</strong>
+        <small id="cash-done-sub" class="cash-done-sub hidden"></small>
+        <div id="cash-done-hint" class="cash-done-hint">Zavřete šuplík nebo klepněte</div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: Platba kartou -->
   <div id="modal-card" class="modal hidden">
     <div class="modal-card modal-card-pay modal-blue-frame">

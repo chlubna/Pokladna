@@ -452,6 +452,11 @@ def create_app(
             "error_message": pr.error_message,
         }
 
+    @app.get("/api/drawer/status")
+    def get_drawer_status() -> dict[str, Any]:
+        settings = database.get_public_settings()
+        return printer_svc.get_drawer_status(settings)
+
     @app.get("/api/reports/summary")
     def report_summary(
         mode: Literal["open_shift", "today", "month", "custom"] = Query("open_shift"),

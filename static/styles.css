@@ -1480,6 +1480,66 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
+.modal-cash-done-backdrop {
+  cursor: pointer;
+}
+
+.modal-cash-done-card {
+  width: min(92vw, 560px);
+  max-width: 560px;
+  border: 3px solid #10b981;
+  background: #ecfdf5;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+  cursor: pointer;
+  user-select: none;
+}
+
+.cash-done-body {
+  padding: 34px 28px 30px;
+  text-align: center;
+}
+
+.cash-done-receipt-no {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--slate-600, #475569);
+  letter-spacing: 0.02em;
+  margin-bottom: 10px;
+}
+
+.cash-done-label {
+  font-size: 15px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--emerald-800);
+}
+
+.cash-done-amount {
+  display: block;
+  margin: 8px 0 10px;
+  font-size: clamp(60px, 10vw, 96px);
+  line-height: 1.05;
+  font-weight: 900;
+  color: var(--emerald-700);
+  font-variant-numeric: tabular-nums;
+}
+
+.cash-done-sub {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--emerald-800);
+  margin-bottom: 8px;
+}
+
+.cash-done-hint {
+  margin-top: 18px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--slate-500, #64748b);
+}
+
 .voucher-max-banner {
   text-align: center;
   margin-bottom: 12px;

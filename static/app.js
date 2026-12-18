@@ -95,12 +95,12 @@ function playCashRegisterSound() {
     const now = ctx.currentTime;
     const partials = [
       // První kratší cink (G6)
-      { start: 0.0, freq: 1567.98, peak: 0.11, decay: 0.16 },
-      { start: 0.0, freq: 3135.96, peak: 0.035, decay: 0.08 },
+      { start: 0.0, freq: 1567.98, peak: 0.143, decay: 0.16 },
+      { start: 0.0, freq: 3135.96, peak: 0.046, decay: 0.08 },
       // Druhý jasný zvonek s kovovým dozvukem (C7 + jemné harmonické zvonku)
-      { start: 0.075, freq: 2093.0, peak: 0.14, decay: 0.55 },
-      { start: 0.075, freq: 4186.01, peak: 0.045, decay: 0.22 },
-      { start: 0.075, freq: 5768.0, peak: 0.018, decay: 0.12 },
+      { start: 0.075, freq: 2093.0, peak: 0.182, decay: 0.55 },
+      { start: 0.075, freq: 4186.01, peak: 0.059, decay: 0.22 },
+      { start: 0.075, freq: 5768.0, peak: 0.023, decay: 0.12 },
     ];
     partials.forEach(({ start, freq, peak, decay }) => {
       const t0 = now + start;
@@ -285,11 +285,105 @@ async function handlePinKey(key) {
 
 function closeModal(id) {
   $(`#${id}`).classList.add("hidden");
+  if (id === "modal-cash-done") {
+    stopCashDoneDrawerPoll();
+  }
   if (id === "modal-pin" && state.pinResolver) {
     const r = state.pinResolver;
     state.pinResolver = null;
     r(null);
   }
+}
+
+let cashDonePollTimer = null;
+let cashDonePollInFlight = false;
+let cashDonePollToken = 0;
+
+function stopCashDoneDrawerPoll() {
+  cashDonePollToken += 1;
+  if (cashDonePollTimer !== null) {
+    clearTimeout(cashDonePollTimer);
+    cashDonePollTimer = null;
+  }
+  cashDonePollInFlight = false;
+}
+
+function openCashDoneModal(receipt) {
+  const modal = $("#modal-cash-done");
+  if (!modal) return;
+  stopCashDoneDrawerPoll();
+
+  const cashPaidH = Number(receipt.cash_paid_halere || 0);
+  const totalH = Number(receipt.total_halere || 0);
+  const voucherH = Number(receipt.voucher_redeemed_halere || 0);
+
+  $("#cash-done-receipt-no").textContent = `Doklad ${receipt.receipt_no || ""}`.trim();
+  $("#cash-done-label").textContent = voucherH > 0 ? "DOPLATEK HOTOVĚ" : "HOTOVĚ";
+  $("#cash-done-amount").textContent = fmtKcWhole(cashPaidH);
+
+  const subEl = $("#cash-done-sub");
+  if (voucherH > 0) {
+    subEl.textContent = `Celkem ${fmtKcWhole(totalH)} • poukaz ${fmtKcWhole(voucherH)}`;
+    subEl.classList.remove("hidden");
+  } else {
+    subEl.textContent = "";
+    subEl.classList.add("hidden");
+  }
+
+  const hintEl = $("#cash-done-hint");
+  const drawerOpened = Boolean(receipt.print_result?.drawer_opened);
+  const isMock = receipt.print_result?.driver === "mock";
+  hintEl.textContent =
+    drawerOpened && !isMock ? "Zavřete šuplík nebo klepněte" : "Klepněte pro zavření";
+
+  modal.onclick = () => closeModal("modal-cash-done");
+  modal.classList.remove("hidden");
+
+  // Sledování zavření šuplíku (čekáme nejdřív na seenOpen=true, aby se modál nezavřel ještě během tisku před pulzem ESC p)
+  if (isMock) return;
+  const token = cashDonePollToken;
+  const deadline = Date.now() + 180000;
+  let seenOpen = false;
+
+  const scheduleNext = (delayMs) => {
+    if (token !== cashDonePollToken) return;
+    if (Date.now() >= deadline) {
+      hintEl.textContent = "Klepněte pro zavření";
+      return;
+    }
+    cashDonePollTimer = setTimeout(pollOnce, delayMs);
+  };
+
+  const pollOnce = async () => {
+    if (token !== cashDonePollToken || cashDonePollInFlight) return;
+    cashDonePollInFlight = true;
+    try {
+      const resp = await fetch("/api/drawer/status", { cache: "no-store" });
+      if (token !== cashDonePollToken) return;
+      if (resp.ok) {
+        const st = await resp.json();
+        if (st.supported === false) {
+          hintEl.textContent = "Klepněte pro zavření";
+          stopCashDoneDrawerPoll();
+          return;
+        }
+        if (st.open === true) {
+          seenOpen = true;
+          hintEl.textContent = "Zavřete šuplík nebo klepněte";
+        } else if (st.open === false && seenOpen) {
+          closeModal("modal-cash-done");
+          return;
+        }
+      }
+    } catch (_) {
+      // Tichý retry při krátkém výpadku
+    } finally {
+      cashDonePollInFlight = false;
+    }
+    scheduleNext(500);
+  };
+
+  scheduleNext(350);
 }
 
 /* ==================== BOOTSTRAP & CLOCK ==================== */
@@ -1037,23 +1131,31 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
         loadReports();
       }
 
+      if (paymentMethod === "cash" && Number(receipt.cash_paid_halere || 0) > 0 && !receipt.duplicate_ignored) {
+        openCashDoneModal(receipt);
+      }
+
       const changeNote =
         paymentMethod === "cash" && receipt.cash_change_halere > 0
           ? ` • Vrátit: ${fmtKcWhole(receipt.cash_change_halere)}`
           : "";
       const savedLine = `Doklad ${receipt.receipt_no} uložen${changeNote}`;
+      const openPreview = () => {
+        closeModal("modal-cash-done");
+        openReceiptPreviewModal(receipt);
+      };
       if (receipt.print_result?.status === "error") {
         showPrintErrorToast(savedLine, {
           duration: 7500,
           actionLabel: "Náhled účtenky",
-          onAction: () => openReceiptPreviewModal(receipt),
+          onAction: openPreview,
         });
       } else {
         playCashRegisterSound();
         showToast(savedLine, {
           duration: 6500,
           actionLabel: "Náhled účtenky",
-          onAction: () => openReceiptPreviewModal(receipt),
+          onAction: openPreview,
         });
       }
     } catch (err) {

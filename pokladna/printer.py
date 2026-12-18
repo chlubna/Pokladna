@@ -28,6 +28,7 @@ CMD_BOLD_OFF = ESC + b"E\x00"
 CMD_DOUBLE_H_ON = GS + b"!\x01"
 CMD_NORMAL_SIZE = GS + b"!\x00"
 CMD_CUT_PARTIAL = GS + b"V\x42\x03"
+CMD_STATUS_REALTIME_PRINTER = b"\x10\x04\x01"  # DLE EOT 1 (bit 2 = DK pin 3: 1=otevřeno, 0=zavřeno)
 
 # Typografické Unicode znaky, které nejsou v CP852 a při errors="replace" by se vytiskly jako '?'
 _PRINTER_CHAR_REPLACEMENTS = str.maketrans(
@@ -633,3 +634,56 @@ class PrinterService:
                 drawer_opened=False,
                 error_message=str(exc),
             )
+
+    def get_drawer_status(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """Neinvazivně a neblokujícím způsobem přečte stav mikrospínače pokladní zásuvky (DLE EOT 1)."""
+        mode = settings.get("printer_mode", "mock")
+        if mode != "epson_usb" or os.name != "posix" or not hasattr(os, "O_NONBLOCK"):
+            return {"supported": False, "open": None, "busy": False}
+
+        if not self._io_lock.acquire(blocking=False):
+            return {"supported": True, "open": None, "busy": True}
+
+        device = settings.get("printer_device", "/dev/epson-tm-t88v")
+        try:
+            fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
+            try:
+                # Vyprázdnit případné staré bajty; na usblp může select hlásit readable i při prázdném readu (b"").
+                for _ in range(5):
+                    if not select.select([fd], [], [], 0.03)[0]:
+                        break
+                    try:
+                        stale = os.read(fd, 64)
+                    except BlockingIOError:
+                        break
+                    if not stale:
+                        break
+
+                os.write(fd, CMD_STATUS_REALTIME_PRINTER)
+                select.select([], [fd], [], 0.5)
+
+                deadline = time.monotonic() + 0.8
+                buf = b""
+                while time.monotonic() < deadline and not buf:
+                    try:
+                        chunk = os.read(fd, 64)
+                        if chunk:
+                            buf += chunk
+                            break
+                    except BlockingIOError:
+                        pass
+                    time.sleep(0.04)
+
+                if not buf:
+                    return {"supported": True, "open": None, "busy": False}
+
+                status_byte = buf[-1]
+                # Ověřeno na Epson TM-T88V + Virtuos C410: 0x16 (bit2=1) otevřeno, 0x12 (bit2=0) zavřeno.
+                return {"supported": True, "open": bool((status_byte >> 2) & 1), "busy": False}
+            finally:
+                os.close(fd)
+        except Exception as exc:
+            logger.debug("Nepodařilo se přečíst stav zásuvky (%s): %s", device, exc)
+            return {"supported": True, "open": None, "busy": False}
+        finally:
+            self._io_lock.release()
