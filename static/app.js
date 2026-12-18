@@ -45,6 +45,7 @@ const state = {
   mobileCartOpen: false,
   eetStatus: null,
   outboxStatus: null,
+  networkStatus: null,
   batteryStatus: null,
   // Beta online objednávky
   orders: [],
@@ -566,10 +567,14 @@ async function bootstrap() {
   if (data.outbox_status) {
     state.outboxStatus = data.outbox_status;
   }
+  if (data.network_status) {
+    state.networkStatus = data.network_status;
+  }
   if (data.eet_status) {
     renderEetStatus(data.eet_status);
   }
   renderOutboxStatus(state.outboxStatus);
+  renderNetworkStatus(state.networkStatus);
 
   const ordersTab = $("#nav-tab-orders");
   if (ordersTab) {
@@ -2460,6 +2465,10 @@ function wireEvents() {
   if (outboxBadge) {
     outboxBadge.onclick = () => openOutboxDetailModal();
   }
+  const networkBadge = $("#network-badge");
+  if (networkBadge) {
+    networkBadge.onclick = () => openNetworkDetailModal();
+  }
 
   // Spořič obrazovky: ruční spuštění klepnutím na hodiny, probuzení lehkým potažením (touch i pointer) nebo dvojklikem
   $("#live-clock").onclick = () => showScreensaver();
@@ -2735,6 +2744,13 @@ function renderScreensaverAlerts() {
     ...(state.eetStatus?.screensaver_alerts || []),
     ...(state.outboxStatus?.screensaver_alerts || []),
   ];
+  if (state.networkStatus?.alert) {
+    const mins = Number(state.networkStatus.offline_minutes || 0);
+    alerts.push({
+      red: `Bez internetu (${mins} min)`,
+      blue: "Restartujte router paskalwlan, případně zapněte hotspot na mobilním telefonu",
+    });
+  }
   const batteryThreshold = Number(state.settings.battery_warn_percent ?? 50);
   if (
     batteryThreshold > 0 &&
@@ -2762,6 +2778,38 @@ function renderScreensaverAlerts() {
       )
       .join("");
   }
+}
+
+function renderNetworkStatus(ns) {
+  state.networkStatus = ns || null;
+  const badge = $("#network-badge");
+  if (badge) {
+    if (ns && ns.alert) {
+      const mins = Number(ns.offline_minutes || 0);
+      badge.textContent = `⚠ Offline (${mins} min)`;
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+  }
+  renderScreensaverAlerts();
+}
+
+function openNetworkDetailModal() {
+  const mins = Number(state.networkStatus?.offline_minutes || 0);
+  openSimplePreviewModal(
+    "Bez připojení k internetu",
+    [
+      `Pokladna je bez připojení k internetu již ${mins} min.`,
+      "",
+      "Restartujte router paskalwlan, případně zapněte hotspot na mobilním telefonu.",
+      "",
+      "Prodej v hotovosti i tisk účtenek fungují dál offline.",
+    ].join("\n"),
+    null,
+    null,
+    null
+  );
 }
 
 function renderOutboxStatus(ob) {
@@ -2830,6 +2878,9 @@ function renderEetStatus(st) {
   if (st && st.outbox_status) {
     state.outboxStatus = st.outbox_status;
   }
+  if (st && st.network_status) {
+    state.networkStatus = st.network_status;
+  }
 
   // 1. Horní lišta: stavový odznak
   const badge = $("#eet-badge");
@@ -2855,8 +2906,9 @@ function renderEetStatus(st) {
     }
   }
 
-  // 2. Horní lišta outbox (> 6 h) + spořič obrazovky nad hodinami (EET + E-maily + Google Drive)
+  // 2. Horní lišta outbox (> 6 h), offline stav (>= 15 min) + spořič obrazovky nad hodinami
   renderOutboxStatus(state.outboxStatus);
+  renderNetworkStatus(state.networkStatus);
 
   // 3. Info box certifikátu v Nastavení
   const certBox = $("#eet-cert-info");

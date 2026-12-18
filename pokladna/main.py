@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import re
+import socket
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -157,9 +158,45 @@ def create_app(
     worker_stop = threading.Event()
     worker_wake = threading.Event()
 
+    _net_targets = (("1.1.1.1", 53), ("8.8.8.8", 53))
+    _net_check_interval_s = 60.0
+    _net_offline_alert_min = 15
+    net_lock = threading.Lock()
+    net_state: dict[str, Any] = {
+        "online": True,
+        "offline_since_mono": None,
+        "last_checked_mono": 0.0,
+    }
+
+    def _probe_internet_online(timeout: float = 2.0) -> bool:
+        for host, port in _net_targets:
+            try:
+                with socket.create_connection((host, port), timeout=timeout):
+                    return True
+            except OSError:
+                continue
+        return False
+
+    def get_network_status() -> dict[str, Any]:
+        with net_lock:
+            online = bool(net_state["online"])
+            since = net_state["offline_since_mono"]
+            checked = net_state["last_checked_mono"] > 0.0
+        offline_minutes = 0
+        if not online and since is not None:
+            offline_minutes = int((time.monotonic() - since) // 60)
+        return {
+            "online": online,
+            "checked": checked,
+            "offline_minutes": offline_minutes,
+            "alert": (not online) and (offline_minutes >= _net_offline_alert_min),
+            "threshold_minutes": _net_offline_alert_min,
+        }
+
     def _eet_worker_loop() -> None:
         last_maint = 0.0
         last_orders_sync = 0.0
+        last_net_check = 0.0
         while not worker_stop.is_set():
             try:
                 eet_svc.process_queue_once(limit=20)
@@ -176,6 +213,21 @@ def create_app(
                     orders_svc.sync_once()
                 except Exception:
                     logger.exception("Chyba při synchronizaci beta objednávek ve workeru")
+            if now_mono - last_net_check >= _net_check_interval_s:
+                last_net_check = now_mono
+                is_online = _probe_internet_online(timeout=2.0)
+                with net_lock:
+                    net_state["last_checked_mono"] = now_mono
+                    if is_online:
+                        if not net_state["online"]:
+                            logger.info("Připojení k internetu bylo obnoveno.")
+                        net_state["online"] = True
+                        net_state["offline_since_mono"] = None
+                    else:
+                        if net_state["online"]:
+                            net_state["offline_since_mono"] = now_mono
+                            logger.warning("Internet není dostupný (1.1.1.1/8.8.8.8).")
+                        net_state["online"] = False
             if now_mono - last_maint >= 300.0:
                 last_maint = now_mono
                 try:
@@ -288,6 +340,7 @@ def create_app(
             "today_summary": database.compute_period_summary(date_from=today, date_to=today),
             "eet_status": eet_svc.get_status_summary(),
             "outbox_status": outbox_svc.get_status_summary(),
+            "network_status": get_network_status(),
             "orders_new_count": database.count_new_orders() if pub.get("orders_beta_enabled", True) else 0,
             "orders_busy_level": pub.get("orders_busy_level", "normal"),
         }
@@ -813,6 +866,7 @@ def create_app(
     def get_eet_status() -> dict[str, Any]:
         st = eet_svc.get_status_summary()
         st["outbox_status"] = outbox_svc.get_status_summary()
+        st["network_status"] = get_network_status()
         return st
 
     @app.get("/api/outbox/status")
