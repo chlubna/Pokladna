@@ -2,6 +2,8 @@
 
 const VOUCHER_CATEGORY_ID = 5;
 const VOUCHER_CATEGORY_NAME = "Dárkový poukaz";
+const UI_RELOAD_AT_KEY = "pokladna_auto_reload_at";
+const UI_RELOAD_SS_KEY = "pokladna_auto_reload_screensaver";
 
 const state = {
   categories: [],
@@ -40,6 +42,9 @@ const state = {
   screensaverActive: false,
   screensaverStartedAt: null,
   namedaysDate: null,
+  // Automatické obnovení při nové verzi FE
+  initialUiVersion: null,
+  pendingUiReload: false,
   // Mobilní režim ("auto" | "mobile" | "tablet")
   uiModePref: localStorage.getItem("pokladna_ui_mode") || "auto",
   mobileCartOpen: false,
@@ -213,9 +218,69 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function initUiVersion() {
+  const meta = document.querySelector('meta[name="ui-version"]');
+  const ver = meta ? (meta.getAttribute("content") || "").trim() : "";
+  if (ver) state.initialUiVersion = ver;
+}
+
+function updateReloadBadge() {
+  const fsBtn = $("#btn-fullscreen");
+  if (!fsBtn) return;
+  fsBtn.classList.toggle("has-update", !!state.pendingUiReload);
+  if (state.pendingUiReload) {
+    fsBtn.title = "K dispozici nová verze – klepnutím obnovíte (jinak se obnoví na spořiči)";
+  } else {
+    const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    fsBtn.title = active ? "Ukončit celou obrazovku a obnovit" : "Celá obrazovka / Obnovit";
+  }
+}
+
+function canSafelyAutoReloadUi() {
+  if (!state.pendingUiReload) return false;
+  if (!state.screensaverActive) return false;
+  if (state.cart.length > 0) return false;
+  if (state.isSubmittingSale || state.isSubmittingStorno || state.isSubmittingZ) return false;
+  const anyModalOpen = $$(".modal").some((m) => !m.classList.contains("hidden"));
+  if (anyModalOpen) return false;
+  try {
+    const lastAt = Number(sessionStorage.getItem(UI_RELOAD_AT_KEY) || "0");
+    if (lastAt && Date.now() - lastAt < 60 * 1000) return false;
+  } catch (_) {}
+  return true;
+}
+
+function maybeAutoReloadUi() {
+  if (!canSafelyAutoReloadUi()) return;
+  try {
+    sessionStorage.setItem(UI_RELOAD_AT_KEY, String(Date.now()));
+    const isDimmed = !!$("#screensaver")?.classList.contains("is-dimmed");
+    sessionStorage.setItem(UI_RELOAD_SS_KEY, isDimmed ? "dimmed" : "1");
+  } catch (_) {}
+  window.location.reload();
+}
+
+function checkUiVersionHeader(ver) {
+  const clean = (ver || "").trim();
+  if (!clean) return;
+  if (!state.initialUiVersion) {
+    state.initialUiVersion = clean;
+    return;
+  }
+  if (clean !== state.initialUiVersion && !state.pendingUiReload) {
+    state.pendingUiReload = true;
+    updateReloadBadge();
+  }
+  if (state.pendingUiReload) {
+    maybeAutoReloadUi();
+  }
+}
+
 async function api(url, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   const res = await fetch(url, { cache: "no-store", ...options, headers });
+  const uiVer = res.headers ? res.headers.get("X-UI-Version") : null;
+  if (uiVer) checkUiVersionHeader(uiVer);
   if (!res.ok) {
     let detail = `Chyba ${res.status}`;
     try {
@@ -500,19 +565,22 @@ async function loadNamedays() {
   } catch (_) {}
 }
 
-function showScreensaver() {
+function showScreensaver(opts = {}) {
   if (state.screensaverActive) return;
   const ssEl = $("#screensaver");
   const inner = $("#screensaver-inner");
-  ssEl.classList.remove("is-dimmed");
+  const restoreDimmed = !!opts.restoreDimmed;
+  ssEl.classList.toggle("is-dimmed", restoreDimmed);
   if (inner) inner.style.transform = "translate(0px, 0px)";
   updateClock();
   loadNamedays();
   refreshEetStatus();
   refreshBatteryStatus();
-  state.screensaverStartedAt = Date.now();
+  state.screensaverStartedAt = restoreDimmed ? Date.now() - 60 * 60 * 1000 : Date.now();
   state.screensaverActive = true;
   ssEl.classList.remove("hidden");
+  if (restoreDimmed) moveScreensaverContent();
+  maybeAutoReloadUi();
 }
 
 function hideScreensaver() {
@@ -2598,14 +2666,14 @@ function wireEvents() {
   const syncFullscreenUI = () => {
     const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
     fsBtn.classList.toggle("is-fullscreen", active);
-    fsBtn.title = active ? "Ukončit celou obrazovku a obnovit" : "Celá obrazovka / Obnovit";
+    updateReloadBadge();
     fsBtn.querySelector(".icon-fs-enter").classList.toggle("hidden", active);
     fsBtn.querySelector(".icon-fs-exit").classList.toggle("hidden", !active);
   };
   fsBtn.onclick = async () => {
     playClickSound(720);
     const isFully = /Fully/i.test(navigator.userAgent) || typeof window.fully !== "undefined";
-    if (isFully) {
+    if (isFully || state.pendingUiReload) {
       window.location.reload();
       return;
     }
@@ -2639,6 +2707,7 @@ function wireEvents() {
 async function ensureAppSessionUnlocked() {
   if (!state.settings.pin_protect_app) return;
   if (sessionStorage.getItem("pokladna_session_unlocked") === "1") return;
+  hideScreensaver();
   const pin = await askPin("Vstup do pokladny – zadejte PIN", { required: true });
   if (pin) {
     sessionStorage.setItem("pokladna_session_unlocked", "1");
@@ -2646,9 +2715,17 @@ async function ensureAppSessionUnlocked() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+  initUiVersion();
   applyUiMode();
   wireEvents();
   updateClock();
+  try {
+    const restoreSs = sessionStorage.getItem(UI_RELOAD_SS_KEY);
+    if (restoreSs) {
+      sessionStorage.removeItem(UI_RELOAD_SS_KEY);
+      showScreensaver({ restoreDimmed: restoreSs === "dimmed" });
+    }
+  } catch (_) {}
   refreshBatteryStatus();
   setInterval(updateClock, 15000);
   setInterval(refreshEetStatus, 30000);

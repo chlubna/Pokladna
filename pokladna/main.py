@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -300,14 +300,26 @@ def create_app(
         except OSError:
             return "1"
 
+    def _ui_version() -> str:
+        return f"{_asset_version('index.html')}-{_asset_version('styles.css')}-{_asset_version('app.js')}"
+
+    @app.middleware("http")
+    async def attach_ui_version_header(request: Request, call_next: Any) -> Response:
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["X-UI-Version"] = _ui_version()
+        return response
+
     @app.get("/", include_in_schema=False)
     def index() -> HTMLResponse:
         html = (static_dir / "index.html").read_text(encoding="utf-8")
         css_v = _asset_version("styles.css")
         js_v = _asset_version("app.js")
+        ui_v = _ui_version()
         html = re.sub(r"/static/styles\.css(?:\?v=[^\"']*)?", f"/static/styles.css?v={css_v}", html)
         html = re.sub(r"/static/app\.js(?:\?v=[^\"']*)?", f"/static/app.js?v={js_v}", html)
-        return HTMLResponse(content=html, headers={"Cache-Control": "no-cache"})
+        html = html.replace("</head>", f'  <meta name="ui-version" content="{ui_v}" />\n</head>', 1)
+        return HTMLResponse(content=html, headers={"Cache-Control": "no-cache", "X-UI-Version": ui_v})
 
     @app.get("/manifest.json", include_in_schema=False)
     def manifest() -> FileResponse:
@@ -324,6 +336,7 @@ def create_app(
         return {
             "status": "ok",
             "version": __version__,
+            "ui_version": _ui_version(),
             "journal_mode": database.get_wal_status(),
             "time_local": datetime.now(LOCAL_TZ).isoformat(timespec="seconds"),
         }
