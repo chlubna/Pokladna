@@ -62,44 +62,79 @@ const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 /* Jemné zvukové kliknutí (Web Audio API, offline bez externích souborů) */
 let audioCtx = null;
+function ensureAudioCtx() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
 function playClickSound(freq = 660, duration = 0.025) {
   try {
-    if (!audioCtx) {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    if (audioCtx.state === "suspended") audioCtx.resume();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
+    const ctx = ensureAudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
     osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-    gain.gain.setValueAtTime(0.055, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    gain.gain.setValueAtTime(0.055, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
     osc.connect(gain);
-    gain.connect(audioCtx.destination);
+    gain.connect(ctx.destination);
     osc.start();
-    osc.stop(audioCtx.currentTime + duration);
+    osc.stop(ctx.currentTime + duration);
+  } catch (_) {}
+}
+
+/* Krátké pokladní cinknutí po úspěšném uložení dokladu (Web Audio API) */
+function playCashRegisterSound() {
+  try {
+    const ctx = ensureAudioCtx();
+    const now = ctx.currentTime;
+    const partials = [
+      // První kratší cink (G6)
+      { start: 0.0, freq: 1567.98, peak: 0.11, decay: 0.16 },
+      { start: 0.0, freq: 3135.96, peak: 0.035, decay: 0.08 },
+      // Druhý jasný zvonek s kovovým dozvukem (C7 + jemné harmonické zvonku)
+      { start: 0.075, freq: 2093.0, peak: 0.14, decay: 0.55 },
+      { start: 0.075, freq: 4186.01, peak: 0.045, decay: 0.22 },
+      { start: 0.075, freq: 5768.0, peak: 0.018, decay: 0.12 },
+    ];
+    partials.forEach(({ start, freq, peak, decay }) => {
+      const t0 = now + start;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.0008, t0);
+      gain.gain.linearRampToValueAtTime(peak, t0 + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t0 + decay);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + decay + 0.02);
+    });
   } catch (_) {}
 }
 
 /* Příjemný gong upozornění na novou online objednávku (Web Audio API) */
 function playOrderChime() {
   try {
-    if (!audioCtx) {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    if (audioCtx.state === "suspended") audioCtx.resume();
-    const now = audioCtx.currentTime;
+    const ctx = ensureAudioCtx();
+    const now = ctx.currentTime;
     const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
     notes.forEach((freq, i) => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
       osc.type = "triangle";
       osc.frequency.setValueAtTime(freq, now + i * 0.14);
       gain.gain.setValueAtTime(0.001, now + i * 0.14);
       gain.gain.linearRampToValueAtTime(0.22, now + i * 0.14 + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.42);
       osc.connect(gain);
-      gain.connect(audioCtx.destination);
+      gain.connect(ctx.destination);
       osc.start(now + i * 0.14);
       osc.stop(now + i * 0.14 + 0.45);
     });
@@ -949,6 +984,9 @@ function confirmVoucherModal() {
 
 async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = true) {
   if (state.isSubmittingSale || state.cart.length === 0) return;
+  try {
+    ensureAudioCtx();
+  } catch (_) {}
   const { voucherAppliedKc, dueKc } = computeCartPreview();
   state.isSubmittingSale = true;
   setPayButtonsDisabled(true);
@@ -1011,6 +1049,7 @@ async function submitSale(paymentMethod, cashTenderedKc = null, printReceipt = t
           onAction: () => openReceiptPreviewModal(receipt),
         });
       } else {
+        playCashRegisterSound();
         showToast(savedLine, {
           duration: 6500,
           actionLabel: "Náhled účtenky",
