@@ -765,4 +765,50 @@ def test_router_wisp_list_endpoint_and_settings(tmp_path: Path):
     assert r_ok2.text == "paskalwlan\tpass1\n"
 
 
+def test_pin_protect_reports(tmp_path: Path):
+    db = Database(db_path=tmp_path / "pokladna_rep_pin.db", backup_dir=tmp_path / "backups")
+    app = create_app(db=db, start_eet_worker=False)
+    tc = TestClient(app)
+
+    # Výchozí stav: uzávěrky nejsou chráněné PINem
+    assert tc.get("/api/reports/summary?mode=today").status_code == 200
+    assert tc.get("/api/reports/z").status_code == 200
+
+    # Vytvoříme prodej a Z-uzávěrku pro test detailu/reprintu
+    r_sale = tc.post(
+        "/api/receipts",
+        json={"items": [{"category_id": 1, "quantity": 1, "unit_price_kc": 100}], "payment_method": "cash"},
+    )
+    assert r_sale.status_code == 200
+    z = tc.post("/api/reports/z").json()
+
+    # Zapneme ochranu uzávěrek PINem přes nastavení
+    upd = tc.put(
+        "/api/settings",
+        headers={"X-POS-PIN": "1234"},
+        json={"pin_protect_zreport": True},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["settings"]["pin_protect_zreport"] is True
+
+    # Bez PINu musí endpointy uzávěrek vrátit 403 (včetně resetu PIN rate-limitu úspěšným voláním)
+    assert tc.get("/api/reports/summary?mode=today").status_code == 403
+    assert tc.post("/api/reports/x/print?mode=today").status_code == 403
+    assert tc.get("/api/reports/z").status_code == 403
+
+    # Se správným PINem projdou (zároveň vynuluje čítač neúspěšných pokusů)
+    hdr = {"X-POS-PIN": "1234"}
+    assert tc.get("/api/reports/summary?mode=today", headers=hdr).status_code == 200
+    assert tc.post("/api/reports/x/print?mode=today", headers=hdr).status_code == 200
+    assert tc.get("/api/reports/z", headers=hdr).status_code == 200
+
+    # Další endpointy Z-uzávěrky bez PINu -> 403, s PINem -> 200
+    assert tc.get(f"/api/reports/z/{z['id']}").status_code == 403
+    assert tc.post(f"/api/reports/z/{z['id']}/reprint").status_code == 403
+    assert tc.post(f"/api/reports/z/{z['id']}/email", json={"recipient": "a@b.cz"}).status_code == 403
+    assert tc.get(f"/api/reports/z/{z['id']}", headers=hdr).status_code == 200
+    assert tc.post(f"/api/reports/z/{z['id']}/reprint", headers=hdr).status_code == 200
+
+
+
 

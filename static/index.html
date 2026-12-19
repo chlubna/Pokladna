@@ -215,7 +215,14 @@
 
       <!-- 3. UZÁVĚRKY -->
       <section id="view-reports" class="view panel-view">
-        <div class="toolbar">
+        <div id="reports-locked" class="locked-card hidden">
+          <h3>Uzávěrky jsou chráněny PINem</h3>
+          <p>Pro zobrazení přehledů tržeb a historie Z-uzávěrek zadejte 4místný PIN.</p>
+          <button id="btn-unlock-reports" type="button" class="pos-btn btn-primary">Zadat PIN</button>
+        </div>
+
+        <div id="reports-content" class="reports-content">
+          <div class="toolbar">
           <div class="toolbar-group">
             <button class="btn-chip active" data-rep-mode="today">Dnes (X)</button>
             <button class="btn-chip" data-rep-mode="month">Tento měsíc</button>
@@ -285,6 +292,7 @@
               </table>
             </div>
           </div>
+        </div>
         </div>
       </section>
 
@@ -420,6 +428,7 @@
             <div class="toggle-list">
               <label class="toggle-item"><input type="checkbox" id="set-pin-app" /> Vyžadovat PIN pro vstup do pokladny (nová relace)</label>
               <label class="toggle-item"><input type="checkbox" id="set-pin-storno" /> Vyžadovat PIN pro Storno dokladu</label>
+              <label class="toggle-item"><input type="checkbox" id="set-pin-reports" /> Vyžadovat PIN pro vstup do Uzávěrek</label>
               <label class="toggle-item"><input type="checkbox" id="set-pin-settings" /> Vyžadovat PIN pro Nastavení</label>
             </div>
             <div class="pin-change-box">

@@ -550,7 +550,9 @@ def create_app(
         mode: Literal["open_shift", "today", "month", "custom"] = Query("open_shift"),
         date_from: str | None = Query(None),
         date_to: str | None = Query(None),
+        x_pos_pin: str | None = Header(default=None),
     ) -> dict[str, Any]:
+        require_pin("pin_protect_zreport", x_pos_pin)
         now = datetime.now(LOCAL_TZ)
         if mode == "open_shift":
             summary = database.get_open_shift_summary()
@@ -589,8 +591,9 @@ def create_app(
         mode: Literal["open_shift", "today", "month", "custom"] = Query("open_shift"),
         date_from: str | None = Query(None),
         date_to: str | None = Query(None),
+        x_pos_pin: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        data = report_summary(mode=mode, date_from=date_from, date_to=date_to)
+        data = report_summary(mode=mode, date_from=date_from, date_to=date_to, x_pos_pin=x_pos_pin)
         settings = database.get_public_settings()
         pr = printer_svc.print_text(data["preview_text"], settings, open_drawer=False)
         database.log_print(
@@ -644,11 +647,14 @@ def create_app(
     def list_z_reports(
         date_from: str | None = Query(None),
         date_to: str | None = Query(None),
+        x_pos_pin: str | None = Header(default=None),
     ) -> dict[str, Any]:
+        require_pin("pin_protect_zreport", x_pos_pin)
         return {"z_reports": database.list_z_reports(date_from=date_from, date_to=date_to)}
 
     @app.get("/api/reports/z/{z_id}")
-    def get_z_report(z_id: int) -> dict[str, Any]:
+    def get_z_report(z_id: int, x_pos_pin: str | None = Header(default=None)) -> dict[str, Any]:
+        require_pin("pin_protect_zreport", x_pos_pin)
         try:
             z = database.get_z_report(z_id)
         except LookupError as exc:
@@ -667,7 +673,8 @@ def create_app(
         return z
 
     @app.post("/api/reports/z/{z_id}/reprint")
-    def reprint_z_report(z_id: int) -> dict[str, Any]:
+    def reprint_z_report(z_id: int, x_pos_pin: str | None = Header(default=None)) -> dict[str, Any]:
+        require_pin("pin_protect_zreport", x_pos_pin)
         try:
             z = database.get_z_report(z_id)
         except LookupError as exc:
@@ -702,7 +709,12 @@ def create_app(
         }
 
     @app.post("/api/reports/z/{z_id}/email")
-    def email_z_report(z_id: int, body: ZReportEmailIn | None = None) -> dict[str, Any]:
+    def email_z_report(
+        z_id: int,
+        body: ZReportEmailIn | None = None,
+        x_pos_pin: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        require_pin("pin_protect_zreport", x_pos_pin)
         try:
             z = database.get_z_report(z_id)
         except LookupError as exc:

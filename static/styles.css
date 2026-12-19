@@ -892,6 +892,14 @@ html, body {
 .badge-storno { background: #ffe4e6; color: #be123c; }
 .badge-muted { background: #e2e8f0; color: #475569; }
 
+.reports-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
 .reports-split {
   display: grid;
   grid-template-columns: 1fr 1fr;

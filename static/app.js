@@ -25,8 +25,9 @@ const state = {
   voucherModalInputStr: "",
   voucherModalSource: null,
   voucherModalStep: "quick",
-  // PIN session cache pro Nastavení
+  // PIN session cache pro Nastavení a Uzávěrky
   unlockedPin: null,
+  unlockedReportsPin: null,
   pinResolver: null,
   pinBuffer: "",
   // Sledování neuložených změn v Nastavení
@@ -1582,17 +1583,54 @@ async function loadReceipts() {
 
 /* ==================== UZÁVĚRKY ==================== */
 
+function reportsPinHeaders() {
+  return state.unlockedReportsPin ? { "X-POS-PIN": state.unlockedReportsPin } : {};
+}
+
+function setReportsLockedUI(locked) {
+  const lockedEl = $("#reports-locked");
+  const contentEl = $("#reports-content");
+  if (lockedEl) lockedEl.classList.toggle("hidden", !locked);
+  if (contentEl) contentEl.classList.toggle("hidden", locked);
+}
+
+async function openReportsView() {
+  if (state.settings.pin_protect_zreport && !state.unlockedReportsPin) {
+    setReportsLockedUI(true);
+    const pin = await askPin("PIN pro vstup do Uzávěrek");
+    if (!pin) return;
+    state.unlockedReportsPin = pin;
+  }
+  await loadReports();
+}
+
 async function loadReports() {
+  if (state.settings.pin_protect_zreport && !state.unlockedReportsPin) {
+    setReportsLockedUI(true);
+    return;
+  }
   const params = new URLSearchParams({ mode: state.reportMode });
   if (state.reportMode === "custom") {
     if ($("#rep-date-from").value) params.set("date_from", $("#rep-date-from").value);
     if ($("#rep-date-to").value) params.set("date_to", $("#rep-date-to").value);
   }
 
-  const [summary, zList] = await Promise.all([
-    api(`/api/reports/summary?${params.toString()}`),
-    api("/api/reports/z"),
-  ]);
+  let summary;
+  let zList;
+  try {
+    [summary, zList] = await Promise.all([
+      api(`/api/reports/summary?${params.toString()}`, { headers: reportsPinHeaders() }),
+      api("/api/reports/z", { headers: reportsPinHeaders() }),
+    ]);
+  } catch (err) {
+    if (state.settings.pin_protect_zreport) {
+      state.unlockedReportsPin = null;
+      setReportsLockedUI(true);
+    }
+    showToast(err.message, { error: true });
+    return;
+  }
+  setReportsLockedUI(false);
 
   const vSoldRep = Number(summary.voucher_sold_halere || 0);
   const vRedRep = Number(summary.voucher_redeemed_halere || 0);
@@ -1676,22 +1714,29 @@ function renderZReportsTable() {
         };
       }
       tr.onclick = async () => {
-        const detail = await api(`/api/reports/z/${z.id}`);
-        const title = isMonthly ? `Měsíční Z-uzávěrka ${detail.report_no}` : `Denní Z-uzávěrka ${detail.report_no}`;
-        openSimplePreviewModal(
-          title,
-          detail.preview_text,
-          async () => {
-            const rep = await api(`/api/reports/z/${z.id}/reprint`, { method: "POST" });
-            $("#preview-paper").textContent = rep.preview_text;
-            if (rep.status === "error") {
-              showPrintErrorToast();
-            } else {
-              showToast("Kopie Z-uzávěrky vytištěna / připravena");
-            }
-          },
-          () => openZEmailModal(z)
-        );
+        try {
+          const detail = await api(`/api/reports/z/${z.id}`, { headers: reportsPinHeaders() });
+          const title = isMonthly ? `Měsíční Z-uzávěrka ${detail.report_no}` : `Denní Z-uzávěrka ${detail.report_no}`;
+          openSimplePreviewModal(
+            title,
+            detail.preview_text,
+            async () => {
+              const rep = await api(`/api/reports/z/${z.id}/reprint`, {
+                method: "POST",
+                headers: reportsPinHeaders(),
+              });
+              $("#preview-paper").textContent = rep.preview_text;
+              if (rep.status === "error") {
+                showPrintErrorToast();
+              } else {
+                showToast("Kopie Z-uzávěrky vytištěna / připravena");
+              }
+            },
+            () => openZEmailModal(z)
+          );
+        } catch (err) {
+          showToast(err.message, { error: true });
+        }
       };
       zBody.appendChild(tr);
     }
@@ -1734,6 +1779,7 @@ async function confirmZEmail() {
   try {
     const res = await api(`/api/reports/z/${z.id}/email`, {
       method: "POST",
+      headers: reportsPinHeaders(),
       body: JSON.stringify({ recipient }),
     });
     closeModal("modal-z-email");
@@ -1821,6 +1867,7 @@ function collectSettingsPayload() {
     pin_protect_app: $("#set-pin-app").checked,
     pin_protect_settings: $("#set-pin-settings").checked,
     pin_protect_storno: $("#set-pin-storno").checked,
+    pin_protect_zreport: $("#set-pin-reports").checked,
     report_email_1: $("#set-email-1").value.trim(),
     report_email_2: $("#set-email-2").value.trim(),
     stats_email_enabled: $("#set-stats-email-enabled").checked,
@@ -1922,6 +1969,7 @@ async function loadSettingsForm() {
     $("#set-pin-app").checked = !!s.pin_protect_app;
     $("#set-pin-settings").checked = !!s.pin_protect_settings;
     $("#set-pin-storno").checked = !!s.pin_protect_storno;
+    $("#set-pin-reports").checked = !!s.pin_protect_zreport;
 
     $("#set-email-1").value = s.report_email_1 || "";
     $("#set-email-2").value = s.report_email_2 || "";
@@ -2091,12 +2139,15 @@ async function switchView(viewName, opts = {}) {
     state.settingsSnapshot = null;
     updateSettingsDirtyUI();
   }
+  if (viewName !== "reports") {
+    state.unlockedReportsPin = null;
+  }
   if (state.pendingSalePromise && (viewName === "receipts" || viewName === "reports")) {
     await state.pendingSalePromise;
   }
   if (viewName === "orders") refreshOrders({ fromPoll: false });
   if (viewName === "receipts") loadReceipts();
-  if (viewName === "reports") loadReports();
+  if (viewName === "reports") openReportsView();
   if (viewName === "settings") openSettingsView();
 }
 
@@ -2263,6 +2314,7 @@ function wireEvents() {
     lockBtn.onclick = async () => {
       sessionStorage.removeItem("pokladna_session_unlocked");
       state.unlockedPin = null;
+      state.unlockedReportsPin = null;
       await switchView("pos", { force: true });
       await ensureAppSessionUnlocked();
     };
@@ -2342,7 +2394,13 @@ function wireEvents() {
       if ($("#rep-date-to").value) params.set("date_to", $("#rep-date-to").value);
     }
     const qs = params.toString();
-    const summary = await api(`/api/reports/summary?${qs}`);
+    let summary;
+    try {
+      summary = await api(`/api/reports/summary?${qs}`, { headers: reportsPinHeaders() });
+    } catch (err) {
+      showToast(err.message, { error: true });
+      return;
+    }
     const modalTitle =
       state.reportMode === "open_shift"
         ? "Průběžná X-uzávěrka"
@@ -2352,7 +2410,10 @@ function wireEvents() {
       summary.preview_text,
       async () => {
         try {
-          const res = await api(`/api/reports/x/print?${qs}`, { method: "POST" });
+          const res = await api(`/api/reports/x/print?${qs}`, {
+            method: "POST",
+            headers: reportsPinHeaders(),
+          });
           if (res.status === "error") {
             showPrintErrorToast();
           } else {
@@ -2412,7 +2473,9 @@ function wireEvents() {
     };
   }
 
-  // Nastavení
+  // Uzávěrky + Nastavení unlock
+  const btnUnlockReports = $("#btn-unlock-reports");
+  if (btnUnlockReports) btnUnlockReports.onclick = openReportsView;
   $("#btn-unlock-settings").onclick = openSettingsView;
   $("#btn-save-settings").onclick = saveSettings;
   const settingsContent = $("#settings-content");
