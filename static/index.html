@@ -48,6 +48,7 @@
         <button class="nav-tab" id="nav-tab-orders" data-view="orders">β Objednávky <span id="orders-nav-badge" class="nav-count-badge hidden">0</span></button>
         <button class="nav-tab" data-view="receipts">Doklady</button>
         <button class="nav-tab" data-view="reports">Uzávěrky</button>
+        <button class="nav-tab hidden" id="nav-tab-camera" data-view="camera">📷 Kamera</button>
         <button class="nav-tab" data-view="settings">Nastavení</button>
       </nav>
 
@@ -334,6 +335,45 @@
         </div>
       </section>
 
+      <!-- 3c. KAMERA PŘED VÝLOHOU -->
+      <section id="view-camera" class="view cam-layout">
+        <aside id="cam-left-pane" class="cam-left-pane cam-mode-split">
+          <div class="cam-live-overlay-top">
+            <span id="cam-live-title" class="cam-live-pill">🔴 Horní 2/3 | Spodní 2/3</span>
+            <div style="display:flex;gap:6px;pointer-events:auto;">
+              <button id="btn-cam-mode" class="pos-btn cam-live-toggle-btn" type="button">1× Celý</button>
+              <button id="btn-cam-snapshot" class="pos-btn cam-live-toggle-btn" type="button">⏹ Zastavit</button>
+            </div>
+          </div>
+          <div class="cam-live-stage">
+            <img id="cam-live-img" class="hidden" alt="Živý náhled kamery" />
+            <div id="cam-live-placeholder" class="cam-live-placeholder">
+              <div style="font-size:38px;margin-bottom:8px;">📷</div>
+              <div>Živý náhled je zastaven</div>
+              <button id="btn-cam-live-start" class="pos-btn btn-primary" type="button" style="margin-top:12px;">▶ Spustit náhled</button>
+            </div>
+          </div>
+        </aside>
+
+        <div class="cam-right-pane">
+          <div class="card cam-toolbar">
+            <div class="cam-toolbar-top">
+              <div>
+                <h2 style="margin:0;">📷 Kamera před výlohou</h2>
+                <div id="cam-status-line" class="muted-note" style="margin-top:4px;">Načítám stav kamery…</div>
+              </div>
+              <div class="cam-toolbar-actions">
+                <input type="date" id="cam-date" class="cam-date-input" />
+              </div>
+            </div>
+          </div>
+
+          <div id="cam-events-grid" class="cam-events-grid">
+            <div class="card muted-note">Načítám záznamy…</div>
+          </div>
+        </div>
+      </section>
+
       <!-- 4. NASTAVENÍ -->
       <section id="view-settings" class="view panel-view">
         <div id="settings-locked" class="locked-card hidden">
@@ -530,6 +570,27 @@
               <label>4. Heslo<input id="set-wisp-4-psk" type="password" maxlength="128" placeholder="ponechte prázdné pro zachování" /></label>
             </div>
             <div id="wisp-router-hint" class="muted-note" style="margin-top: 6px; font-size: 12px;"></div>
+          </div>
+
+          <div class="card span2">
+            <h3>Kamera před výlohou (TP-Link VIGI)</h3>
+            <div class="toggle-list" style="margin-bottom: 12px;">
+              <label class="toggle-item"><input type="checkbox" id="set-camera-enabled" /> Zobrazovat záložku „📷 Kamera“ a automaticky nahrávat klipy při detekci osob</label>
+            </div>
+            <div class="form-grid">
+              <label>IP adresa kamery<input id="set-camera-host" type="text" maxlength="128" placeholder="např. 192.168.77.51" /></label>
+              <label>Uživatel<input id="set-camera-user" type="text" maxlength="64" placeholder="admin" /></label>
+              <label class="span2">Heslo kamery (uloženo jen lokálně v DB pokladny)<input id="set-camera-password" type="password" maxlength="128" placeholder="ponechte prázdné pro zachování" /></label>
+              <label>Pre-roll před detekcí (s)<input id="set-camera-pre-roll" type="number" min="0" max="15" value="5" /></label>
+              <label>Doběh po odchodu (s)<input id="set-camera-post-roll" type="number" min="2" max="30" value="8" /></label>
+              <label>Uchovávat záznamy (dnů)<input id="set-camera-retention-days" type="number" min="1" max="90" value="14" /></label>
+              <label>Max. velikost záznamů (GB)<input id="set-camera-max-gb" type="number" min="1" max="200" value="20" /></label>
+            </div>
+            <div id="camera-pass-hint" class="muted-note" style="margin-top: 6px; font-size: 12px;"></div>
+            <div class="btn-row" style="margin-top: 10px;">
+              <button id="btn-camera-test" class="pos-btn btn-secondary" type="button">Ověřit spojení s kamerou</button>
+              <span id="camera-test-result" class="muted-note" style="font-size: 13px;"></span>
+            </div>
           </div>
 
           <div id="settings-save-bar" class="settings-save-bar">
@@ -855,6 +916,47 @@
         <button class="pos-btn pin-btn pin-fn" data-pkey="CLEAR">C</button>
         <button class="pos-btn pin-btn" data-pkey="0">0</button>
         <button class="pos-btn pin-btn pin-fn" data-pkey="BACK">⌫</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Detail události kamery -->
+  <div id="modal-camera-event" class="modal hidden">
+    <div class="modal-card cam-modal-card">
+      <div class="modal-head">
+        <h3 id="cam-modal-title">📷 Záznam kamery</h3>
+        <button class="pos-btn modal-close" data-close="modal-camera-event">✕</button>
+      </div>
+      <div class="cam-modal-body">
+        <div class="cam-modal-video-col">
+          <div class="cam-zoom-bar">
+            <span class="muted-note" style="font-size:12px;font-weight:700;">Lupa:</span>
+            <button type="button" class="pos-btn btn-secondary cam-zoom-btn active" data-zoom="1">1×</button>
+            <button type="button" class="pos-btn btn-secondary cam-zoom-btn" data-zoom="1.5">1.5×</button>
+            <button type="button" class="pos-btn btn-secondary cam-zoom-btn" data-zoom="2">2×</button>
+            <button type="button" class="pos-btn btn-secondary cam-zoom-btn" data-zoom="3">3×</button>
+            <button type="button" id="btn-cam-video-fs" class="pos-btn btn-secondary cam-zoom-btn" style="margin-left:auto;">⛶ Celá obrazovka</button>
+          </div>
+          <div id="cam-modal-video-wrap" class="cam-modal-video-wrap">
+            <video id="cam-modal-video" controls playsinline preload="metadata"></video>
+            <div class="cam-fs-zoom-dock" aria-label="Lupa v celé obrazovce">
+              <button type="button" id="btn-cam-fs-play" class="pos-btn cam-zoom-btn" title="Přehrát / Pozastavit">▶</button>
+              <button type="button" class="pos-btn cam-zoom-btn active" data-zoom="1">1×</button>
+              <button type="button" class="pos-btn cam-zoom-btn" data-zoom="1.5">1.5×</button>
+              <button type="button" class="pos-btn cam-zoom-btn" data-zoom="2">2×</button>
+              <button type="button" class="pos-btn cam-zoom-btn" data-zoom="3">3×</button>
+              <button type="button" id="btn-cam-fs-exit" class="pos-btn cam-zoom-btn cam-fs-exit-btn">✕</button>
+            </div>
+          </div>
+        </div>
+        <div class="cam-modal-side">
+          <div id="cam-modal-meta" class="muted-note" style="margin-bottom: 10px;"></div>
+          <div id="cam-modal-diff-wrap" class="cam-modal-diff hidden">
+            <strong>Porovnání PŘED / PO (lokální diff)</strong>
+            <img id="cam-modal-diff-img" alt="Porovnání před a po" />
+          </div>
+          <div id="cam-modal-frames" class="cam-modal-frames"></div>
+        </div>
       </div>
     </div>
   </div>

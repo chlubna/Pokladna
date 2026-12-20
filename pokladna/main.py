@@ -17,11 +17,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
+from .camera import CameraService
 from .config import APP_DIR, LOCAL_TZ
 from .db import Database
 from .eet.service import EetService
@@ -149,6 +150,16 @@ class SettingsUpdateIn(BaseModel):
     wisp_ap_3_psk: str | None = Field(None, max_length=128)
     wisp_ap_4_ssid: str | None = Field(None, max_length=64)
     wisp_ap_4_psk: str | None = Field(None, max_length=128)
+    camera_enabled: bool | None = None
+    camera_host: str | None = Field(None, max_length=128)
+    camera_onvif_port: int | None = Field(None, ge=1, le=65535)
+    camera_rtsp_port: int | None = Field(None, ge=1, le=65535)
+    camera_user: str | None = Field(None, max_length=64)
+    camera_password: str | None = Field(None, max_length=128)
+    camera_pre_roll_s: int | None = Field(None, ge=0, le=15)
+    camera_post_roll_s: int | None = Field(None, ge=2, le=30)
+    camera_retention_days: int | None = Field(None, ge=1, le=90)
+    camera_max_gb: int | None = Field(None, ge=1, le=200)
     categories: list[CategoryUpdateIn] | None = None
 
 
@@ -157,12 +168,16 @@ def create_app(
     printer: PrinterService | None = None,
     eet_service: EetService | None = None,
     start_eet_worker: bool = True,
+    camera_service: CameraService | None = None,
+    start_camera_worker: bool | None = None,
 ) -> FastAPI:
     database = db or Database()
     printer_svc = printer or PrinterService()
     eet_svc = eet_service or EetService(database)
     outbox_svc = OutboxService(database)
     orders_svc = OrdersSyncService(database)
+    camera_svc = camera_service or CameraService(database)
+    run_camera_worker = start_eet_worker if start_camera_worker is None else start_camera_worker
 
     worker_stop = threading.Event()
     worker_wake = threading.Event()
@@ -256,9 +271,13 @@ def create_app(
         if start_eet_worker:
             thread = threading.Thread(target=_eet_worker_loop, name="eet-queue-worker", daemon=True)
             thread.start()
+        if run_camera_worker:
+            camera_svc.start()
         try:
             yield
         finally:
+            if run_camera_worker:
+                camera_svc.stop()
             if thread is not None:
                 worker_stop.set()
                 worker_wake.set()
@@ -853,6 +872,7 @@ def create_app(
             database.update_settings_and_categories(raw, cats)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        camera_svc.notify_config_changed()
         return {
             "settings": database.get_public_settings(),
             "categories": database.get_categories(),
@@ -1113,6 +1133,63 @@ def create_app(
             "status": pr.status,
             "error_message": pr.error_message,
         }
+
+    # --- Kamera před výlohou (TP-Link VIGI) ---
+
+    @app.get("/api/camera/status")
+    def get_camera_status() -> dict[str, Any]:
+        return camera_svc.get_status()
+
+    @app.get("/api/camera/events")
+    def get_camera_events(
+        date: str | None = Query(None),
+        limit: int = Query(100, ge=1, le=500),
+    ) -> dict[str, Any]:
+        return camera_svc.list_events(date_str=date, limit=limit)
+
+    @app.get("/api/camera/media/{event_id}/{filename}")
+    def get_camera_media(event_id: str, filename: str) -> FileResponse:
+        path = camera_svc.get_media_path(event_id, filename)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Soubor nebyl nalezen.")
+        media_type = "video/mp4" if filename.endswith(".mp4") else "image/jpeg"
+        return FileResponse(path, media_type=media_type)
+
+    @app.get("/api/camera/snapshot")
+    def get_camera_snapshot() -> Response:
+        try:
+            data = camera_svc.grab_live_snapshot()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/camera/stream")
+    def get_camera_stream(mode: Literal["split", "full"] = Query("split")) -> StreamingResponse:
+        try:
+            gen = camera_svc.iter_mjpeg_stream(mode=mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return StreamingResponse(
+            gen,
+            media_type="multipart/x-mixed-replace; boundary=frame",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/camera/test")
+    def test_camera_connection(x_pos_pin: str | None = Header(default=None)) -> dict[str, Any]:
+        require_pin("pin_protect_settings", x_pos_pin)
+        try:
+            return camera_svc.test_connection()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return app
 

@@ -724,6 +724,16 @@ class Database:
             "wisp_ap_3_psk_set": bool(s.get("wisp_ap_3_psk", "")),
             "wisp_ap_4_ssid": s.get("wisp_ap_4_ssid", ""),
             "wisp_ap_4_psk_set": bool(s.get("wisp_ap_4_psk", "")),
+            "camera_enabled": s.get("camera_enabled", "0") == "1",
+            "camera_host": s.get("camera_host", ""),
+            "camera_onvif_port": int(s.get("camera_onvif_port", "2020") or 2020),
+            "camera_rtsp_port": int(s.get("camera_rtsp_port", "554") or 554),
+            "camera_user": s.get("camera_user", "admin") or "admin",
+            "camera_password_set": bool(s.get("camera_password", "")),
+            "camera_pre_roll_s": int(s.get("camera_pre_roll_s", "5") or 5),
+            "camera_post_roll_s": int(s.get("camera_post_roll_s", "8") or 8),
+            "camera_retention_days": int(s.get("camera_retention_days", "14") or 14),
+            "camera_max_gb": int(s.get("camera_max_gb", "20") or 20),
         }
 
     def verify_pin(self, pin: str) -> bool:
@@ -814,6 +824,16 @@ class Database:
             "wisp_ap_3_psk",
             "wisp_ap_4_ssid",
             "wisp_ap_4_psk",
+            "camera_enabled",
+            "camera_host",
+            "camera_onvif_port",
+            "camera_rtsp_port",
+            "camera_user",
+            "camera_password",
+            "camera_pre_roll_s",
+            "camera_post_roll_s",
+            "camera_retention_days",
+            "camera_max_gb",
         }
         secret_keys = {
             "smtp_password",
@@ -823,6 +843,7 @@ class Database:
             "wisp_ap_2_psk",
             "wisp_ap_3_psk",
             "wisp_ap_4_psk",
+            "camera_password",
         }
         utc_now, _, _ = now_timestamps()
         with self.transaction() as conn:

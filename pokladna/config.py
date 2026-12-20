@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 BASE_DIR = Path(os.environ.get("POKLADNA_BASE_DIR", "/opt/pokladna"))
 APP_DIR = Path(os.environ.get("POKLADNA_APP_DIR", str(Path(__file__).resolve().parent.parent)))
 DATA_DIR = Path(os.environ.get("POKLADNA_DATA_DIR", str(BASE_DIR / "data")))
+CAMERA_DIR = Path(os.environ.get("POKLADNA_CAMERA_DIR", str(DATA_DIR / "camera")))
 BACKUP_DIR = Path(os.environ.get("POKLADNA_BACKUP_DIR", str(BASE_DIR / "backups")))
 CONFIG_DIR = Path(os.environ.get("POKLADNA_CONFIG_DIR", str(BASE_DIR / "config")))
 EET_DIR = Path(os.environ.get("POKLADNA_EET_DIR", str(CONFIG_DIR / "eet")))
@@ -95,4 +96,14 @@ DEFAULT_SETTINGS = {
     "wisp_ap_3_psk": "",
     "wisp_ap_4_ssid": "",
     "wisp_ap_4_psk": "",
+    "camera_enabled": "0",
+    "camera_host": "",
+    "camera_onvif_port": "2020",
+    "camera_rtsp_port": "554",
+    "camera_user": "admin",
+    "camera_password": "",
+    "camera_pre_roll_s": "5",
+    "camera_post_roll_s": "8",
+    "camera_retention_days": "14",
+    "camera_max_gb": "20",
 }

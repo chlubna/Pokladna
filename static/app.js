@@ -659,6 +659,10 @@ async function bootstrap() {
   if (ordersTab) {
     ordersTab.classList.toggle("hidden", data.settings.orders_beta_enabled === false);
   }
+  const cameraTab = $("#nav-tab-camera");
+  if (cameraTab) {
+    cameraTab.classList.toggle("hidden", data.settings.camera_enabled !== true);
+  }
   state.ordersBusyLevel = data.orders_busy_level || data.settings.orders_busy_level || "normal";
   if (data.settings.orders_beta_enabled !== false) {
     refreshOrders({ fromPoll: false });
@@ -1894,6 +1898,14 @@ function collectSettingsPayload() {
     wisp_ap_3_psk: $("#set-wisp-3-psk").value,
     wisp_ap_4_ssid: $("#set-wisp-4-ssid").value.trim(),
     wisp_ap_4_psk: $("#set-wisp-4-psk").value,
+    camera_enabled: $("#set-camera-enabled").checked,
+    camera_host: $("#set-camera-host").value.trim(),
+    camera_user: $("#set-camera-user").value.trim() || "admin",
+    camera_password: $("#set-camera-password").value,
+    camera_pre_roll_s: parseInt($("#set-camera-pre-roll").value || "5", 10),
+    camera_post_roll_s: parseInt($("#set-camera-post-roll").value || "8", 10),
+    camera_retention_days: parseInt($("#set-camera-retention-days").value || "14", 10),
+    camera_max_gb: parseInt($("#set-camera-max-gb").value || "20", 10),
     categories,
   };
 }
@@ -2018,6 +2030,23 @@ async function loadSettingsForm() {
         : "Token pro router zatím není nastaven.";
     }
 
+    $("#set-camera-enabled").checked = s.camera_enabled === true;
+    $("#set-camera-host").value = s.camera_host || "";
+    $("#set-camera-user").value = s.camera_user || "admin";
+    $("#set-camera-password").value = "";
+    $("#set-camera-pre-roll").value = String(s.camera_pre_roll_s ?? 5);
+    $("#set-camera-post-roll").value = String(s.camera_post_roll_s ?? 8);
+    $("#set-camera-retention-days").value = String(s.camera_retention_days ?? 14);
+    $("#set-camera-max-gb").value = String(s.camera_max_gb ?? 20);
+    const camHint = $("#camera-pass-hint");
+    if (camHint) {
+      camHint.textContent = s.camera_password_set
+        ? "Heslo kamery je uložené lokálně v DB pokladny (prázdné pole = zachovat)."
+        : "Heslo kamery zatím není nastaveno.";
+    }
+    const camTestRes = $("#camera-test-result");
+    if (camTestRes) camTestRes.textContent = "";
+
     const catWrap = $("#settings-categories");
     catWrap.innerHTML = "";
     for (const c of data.categories) {
@@ -2082,9 +2111,13 @@ async function saveSettings() {
       sessionStorage.setItem("pokladna_session_unlocked", "1");
     }
     await bootstrap();
-    for (const id of ["#set-smtp-pass", "#set-eet-cert-pass", "#set-orders-api-token"]) {
+    for (const id of ["#set-smtp-pass", "#set-eet-cert-pass", "#set-orders-api-token", "#set-camera-password"]) {
       const el = $(id);
       if (el) el.value = "";
+    }
+    if (payload.camera_password) {
+      const camHint = $("#camera-pass-hint");
+      if (camHint) camHint.textContent = "Heslo kamery je uložené lokálně v DB pokladny (prázdné pole = zachovat).";
     }
     if (payload.smtp_password) {
       const hint = $("#smtp-pass-hint");
@@ -2145,9 +2178,13 @@ async function switchView(viewName, opts = {}) {
   if (state.pendingSalePromise && (viewName === "receipts" || viewName === "reports")) {
     await state.pendingSalePromise;
   }
+  if (viewName !== "camera") {
+    stopCameraViewActivity();
+  }
   if (viewName === "orders") refreshOrders({ fromPoll: false });
   if (viewName === "receipts") loadReceipts();
   if (viewName === "reports") openReportsView();
+  if (viewName === "camera") loadCameraView();
   if (viewName === "settings") openSettingsView();
 }
 
@@ -3525,3 +3562,367 @@ function loadOrderIntoCart(order) {
   switchView("pos");
   showToast(`Objednávka ${order.order_code} namarkována do košíku`);
 }
+
+/* ==================== KAMERA PŘED VÝLOHOU (VIGI) ==================== */
+
+let _cameraEventsCache = [];
+let _cameraPollTimer = null;
+let _cameraLiveActive = false;
+let _cameraLiveMode = "split"; // "split" (horní 2/3 + spodní 2/3) | "full"
+let _camZoom = { scale: 1, tx: 0, ty: 0, dragging: false, startX: 0, startY: 0 };
+
+function applyCameraVideoZoom() {
+  const video = $("#cam-modal-video");
+  const wrap = $("#cam-modal-video-wrap");
+  if (!video || !wrap) return;
+  if (_camZoom.scale <= 1) {
+    _camZoom.scale = 1;
+    _camZoom.tx = 0;
+    _camZoom.ty = 0;
+  }
+  video.style.transform = `translate(${_camZoom.tx}px, ${_camZoom.ty}px) scale(${_camZoom.scale})`;
+  wrap.classList.toggle("is-zoomed", _camZoom.scale > 1);
+  $$(".cam-zoom-btn").forEach((b) => {
+    b.classList.toggle("active", parseFloat(b.dataset.zoom) === _camZoom.scale);
+  });
+}
+
+function resetCameraVideoZoom() {
+  _camZoom = { scale: 1, tx: 0, ty: 0, dragging: false, startX: 0, startY: 0 };
+  applyCameraVideoZoom();
+}
+
+function startCameraLiveStream() {
+  const img = $("#cam-live-img");
+  const placeholder = $("#cam-live-placeholder");
+  const title = $("#cam-live-title");
+  const btn = $("#btn-cam-snapshot");
+  const modeBtn = $("#btn-cam-mode");
+  const pane = $("#cam-left-pane");
+  if (!img) return;
+  _cameraLiveActive = true;
+  if (pane) {
+    pane.classList.toggle("cam-mode-split", _cameraLiveMode === "split");
+    pane.classList.toggle("cam-mode-full", _cameraLiveMode !== "split");
+  }
+  img.src = `/api/camera/stream?mode=${encodeURIComponent(_cameraLiveMode)}&t=${Date.now()}`;
+  img.classList.remove("hidden");
+  if (placeholder) placeholder.classList.add("hidden");
+  if (title) title.textContent = _cameraLiveMode === "split" ? "🔴 Horní 2/3 | Spodní 2/3" : "🔴 Celý záběr";
+  if (btn) btn.textContent = "⏹ Zastavit";
+  if (modeBtn) modeBtn.textContent = _cameraLiveMode === "split" ? "1× Celý" : "2× Detail";
+}
+
+function stopCameraLiveStream() {
+  const img = $("#cam-live-img");
+  const placeholder = $("#cam-live-placeholder");
+  const title = $("#cam-live-title");
+  const btn = $("#btn-cam-snapshot");
+  _cameraLiveActive = false;
+  if (img) {
+    img.removeAttribute("src");
+    img.classList.add("hidden");
+  }
+  if (placeholder) placeholder.classList.remove("hidden");
+  if (title) title.textContent = "📹 Živý náhled";
+  if (btn) btn.textContent = "▶ Spustit";
+}
+
+function stopCameraViewActivity() {
+  stopCameraLiveStream();
+  if (_cameraPollTimer) {
+    clearInterval(_cameraPollTimer);
+    _cameraPollTimer = null;
+  }
+}
+
+async function loadCameraView() {
+  const dateEl = $("#cam-date");
+  if (dateEl && !dateEl.value) {
+    dateEl.value = state.today || new Date().toISOString().slice(0, 10);
+  }
+  startCameraLiveStream();
+  await Promise.all([refreshCameraStatus(), loadCameraEvents()]);
+  if (!_cameraPollTimer) {
+    _cameraPollTimer = setInterval(() => {
+      if ($("#view-camera")?.classList.contains("active")) {
+        refreshCameraStatus();
+        loadCameraEvents();
+      } else {
+        stopCameraViewActivity();
+      }
+    }, 6000);
+  }
+}
+
+async function refreshCameraStatus() {
+  const line = $("#cam-status-line");
+  if (!line) return;
+  try {
+    const st = await api("/api/camera/status");
+    const parts = [];
+    if (!st.enabled) {
+      parts.push("⏸ Nahrávání vypnuto v Nastavení");
+    } else if (st.recording) {
+      parts.push("🔴 Právě nahrává osobu");
+    } else if (st.connected) {
+      parts.push(`🟢 Připojeno (${st.host})`);
+    } else {
+      parts.push(`🟡 Připojuje se (${st.host || "bez IP"})`);
+    }
+    parts.push(`Záznamů: ${st.event_count} (${st.total_size_mb} MB / max ${st.max_gb} GB)`);
+    if (st.last_error) {
+      parts.push(`⚠ ${st.last_error}`);
+    }
+    line.textContent = parts.join(" • ");
+  } catch (err) {
+    line.textContent = `Chyba stavu kamery: ${err.message}`;
+  }
+}
+
+async function loadCameraEvents() {
+  const grid = $("#cam-events-grid");
+  if (!grid) return;
+  const dateVal = $("#cam-date")?.value || "";
+  try {
+    const q = dateVal ? `?date=${encodeURIComponent(dateVal)}` : "";
+    const data = await api(`/api/camera/events${q}`);
+    const events = data.events || [];
+    _cameraEventsCache = events;
+    if (!events.length) {
+      const avail = (data.available_dates || []).slice(0, 5);
+      const hint = avail.length
+        ? ` Záznamy existují pro dny: ${avail.join(", ")}.`
+        : " Zatím nebyl zachycen žádný pohyb osoby.";
+      grid.innerHTML = `<div class="card muted-note" style="grid-column:1/-1;">Pro zvolený den (${escapeHtml(dateVal || "vše")}) nejsou žádné záznamy.${escapeHtml(hint)}</div>`;
+      return;
+    }
+    grid.innerHTML = events
+      .map((ev, idx) => {
+        const timeStr = (ev.detected_at || "").slice(11, 19) || ev.event_id;
+        const thumbUrl = ev.thumb
+          ? `/api/camera/media/${encodeURIComponent(ev.event_id)}/${encodeURIComponent(ev.thumb)}`
+          : "";
+        const badges = [];
+        if (ev.diff_changed) {
+          badges.push(`<span class="cam-badge cam-badge-warn">Změna scény</span>`);
+        }
+        if (ev.smart_object_event) {
+          badges.push(`<span class="cam-badge cam-badge-info">Objekt</span>`);
+        }
+        return `
+          <button type="button" class="card cam-event-card" data-cam-idx="${idx}">
+            <div class="cam-event-thumb">
+              ${thumbUrl ? `<img src="${thumbUrl}" alt="${escapeHtml(timeStr)}" loading="lazy" />` : `<div class="cam-thumb-empty">📷</div>`}
+              <span class="cam-event-dur">${escapeHtml(String(ev.clip_duration_s || 0))} s</span>
+            </div>
+            <div class="cam-event-info">
+              <div class="cam-event-time">${escapeHtml(timeStr)}</div>
+              <div class="cam-event-sub">${escapeHtml(String(ev.clip_size_mb || 0))} MB</div>
+              ${badges.length ? `<div class="cam-event-badges">${badges.join("")}</div>` : ""}
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    grid.innerHTML = `<div class="card muted-note" style="grid-column:1/-1;">Chyba načtení záznamů: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function openCameraEventModal(ev) {
+  if (!ev) return;
+  resetCameraVideoZoom();
+  const title = $("#cam-modal-title");
+  if (title) {
+    title.textContent = `📷 ${(ev.detected_at || ev.event_id).replace("T", " ")}`;
+  }
+  const video = $("#cam-modal-video");
+  if (video && ev.clip_file) {
+    video.src = `/api/camera/media/${encodeURIComponent(ev.event_id)}/${encodeURIComponent(ev.clip_file)}`;
+    video.load();
+  }
+  const metaEl = $("#cam-modal-meta");
+  if (metaEl) {
+    const diffText = ev.diff_changed
+      ? `Změna scény (skóre ${ev.diff_score ?? "?"})`
+      : `Beze změny scény (skóre ${ev.diff_score ?? "–"})`;
+    metaEl.textContent = `Délka: ${ev.clip_duration_s} s • ${ev.clip_size_mb} MB • ${diffText}`;
+  }
+  const diffWrap = $("#cam-modal-diff-wrap");
+  const diffImg = $("#cam-modal-diff-img");
+  if (diffWrap && diffImg) {
+    if (ev.diff_debug) {
+      diffImg.src = `/api/camera/media/${encodeURIComponent(ev.event_id)}/${encodeURIComponent(ev.diff_debug)}`;
+      diffWrap.classList.remove("hidden");
+    } else {
+      diffWrap.classList.add("hidden");
+      diffImg.removeAttribute("src");
+    }
+  }
+  const framesEl = $("#cam-modal-frames");
+  if (framesEl) {
+    const frames = ev.frames || [];
+    framesEl.innerHTML = frames
+      .map((f, i) => {
+        const url = `/api/camera/media/${encodeURIComponent(ev.event_id)}/${encodeURIComponent(f)}`;
+        return `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="Snímek ${i + 1}" loading="lazy" /></a>`;
+      })
+      .join("");
+  }
+  $("#modal-camera-event").classList.remove("hidden");
+}
+
+function toggleCameraLiveStream() {
+  if (_cameraLiveActive) {
+    stopCameraLiveStream();
+  } else {
+    startCameraLiveStream();
+  }
+}
+
+async function testCameraConnectionFromSettings() {
+  const resEl = $("#camera-test-result");
+  const btn = $("#btn-camera-test");
+  if (resEl) resEl.textContent = "Ověřuji spojení…";
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/api/camera/test", {
+      method: "POST",
+      headers: state.unlockedPin ? { "X-POS-PIN": state.unlockedPin } : {},
+    });
+    const label = [data.manufacturer, data.model].filter(Boolean).join(" ") || "Kamera";
+    const msg = `✓ ${label} (${data.host}) • ffmpeg: ${data.ffmpeg_available ? "OK" : "chybí!"}`;
+    if (resEl) resEl.textContent = msg;
+    showToast(msg);
+  } catch (err) {
+    if (resEl) resEl.textContent = `✕ ${err.message}`;
+    showToast(err.message, { error: true });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+(function wireCameraControls() {
+  const dateEl = $("#cam-date");
+  if (dateEl) dateEl.addEventListener("change", () => loadCameraEvents());
+  const btnSnap = $("#btn-cam-snapshot");
+  if (btnSnap) btnSnap.addEventListener("click", () => toggleCameraLiveStream());
+  const btnMode = $("#btn-cam-mode");
+  if (btnMode) {
+    btnMode.addEventListener("click", () => {
+      _cameraLiveMode = _cameraLiveMode === "split" ? "full" : "split";
+      if (_cameraLiveActive) {
+        startCameraLiveStream();
+      } else {
+        btnMode.textContent = _cameraLiveMode === "split" ? "1× Celý" : "2× Detail";
+      }
+    });
+  }
+  const btnLiveStart = $("#btn-cam-live-start");
+  if (btnLiveStart) btnLiveStart.addEventListener("click", () => startCameraLiveStream());
+  $$(".cam-zoom-btn[data-zoom]").forEach((b) => {
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      _camZoom.scale = parseFloat(b.dataset.zoom) || 1;
+      if (_camZoom.scale <= 1) {
+        _camZoom.tx = 0;
+        _camZoom.ty = 0;
+      }
+      applyCameraVideoZoom();
+    });
+  });
+  const btnVideoFs = $("#btn-cam-video-fs");
+  const btnFsExit = $("#btn-cam-fs-exit");
+  const btnFsPlay = $("#btn-cam-fs-play");
+  const camVideo = $("#cam-modal-video");
+  const vWrap = $("#cam-modal-video-wrap");
+  const syncFsPlayBtn = () => {
+    if (!btnFsPlay || !camVideo) return;
+    btnFsPlay.textContent = camVideo.paused ? "▶" : "⏸";
+  };
+  if (camVideo) {
+    camVideo.addEventListener("play", syncFsPlayBtn);
+    camVideo.addEventListener("pause", syncFsPlayBtn);
+    camVideo.addEventListener("ended", syncFsPlayBtn);
+  }
+  if (btnFsPlay && camVideo) {
+    btnFsPlay.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (camVideo.paused) {
+        camVideo.play().catch(() => {});
+      } else {
+        camVideo.pause();
+      }
+    });
+  }
+  if (btnVideoFs && vWrap) {
+    btnVideoFs.addEventListener("click", () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.();
+      } else if (vWrap.requestFullscreen) {
+        vWrap.requestFullscreen();
+      }
+    });
+  }
+  if (btnFsExit) {
+    btnFsExit.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (document.fullscreenElement) document.exitFullscreen?.();
+    });
+  }
+  if (vWrap) {
+    vWrap.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.5 : -0.5;
+      _camZoom.scale = Math.max(1, Math.min(4, Math.round((_camZoom.scale + step) * 2) / 2));
+      applyCameraVideoZoom();
+    }, { passive: false });
+    vWrap.addEventListener("pointerdown", (e) => {
+      if (e.target.closest(".cam-fs-zoom-dock")) return;
+      if (_camZoom.scale <= 1) return;
+      // Nenechat pan blokovat ovládací lištu videa dole
+      const rect = vWrap.getBoundingClientRect();
+      if (e.clientY > rect.bottom - 48) return;
+      _camZoom.dragging = true;
+      _camZoom.startX = e.clientX - _camZoom.tx;
+      _camZoom.startY = e.clientY - _camZoom.ty;
+      vWrap.setPointerCapture(e.pointerId);
+    });
+    vWrap.addEventListener("pointermove", (e) => {
+      if (!_camZoom.dragging) return;
+      _camZoom.tx = e.clientX - _camZoom.startX;
+      _camZoom.ty = e.clientY - _camZoom.startY;
+      applyCameraVideoZoom();
+    });
+    const endDrag = () => { _camZoom.dragging = false; };
+    vWrap.addEventListener("pointerup", endDrag);
+    vWrap.addEventListener("pointercancel", endDrag);
+  }
+  const btnTest = $("#btn-camera-test");
+  if (btnTest) btnTest.addEventListener("click", () => testCameraConnectionFromSettings());
+  const grid = $("#cam-events-grid");
+  if (grid) {
+    grid.addEventListener("click", (e) => {
+      const card = e.target.closest(".cam-event-card");
+      if (!card) return;
+      const idx = parseInt(card.dataset.camIdx, 10);
+      if (!Number.isNaN(idx) && _cameraEventsCache[idx]) {
+        openCameraEventModal(_cameraEventsCache[idx]);
+      }
+    });
+  }
+  const modal = $("#modal-camera-event");
+  if (modal) {
+    modal.addEventListener("click", (e) => {
+      if (e.target.closest("[data-close='modal-camera-event']") || e.target === modal) {
+        const v = $("#cam-modal-video");
+        if (v) {
+          v.pause();
+          v.removeAttribute("src");
+          v.load();
+        }
+      }
+    });
+  }
+})();
