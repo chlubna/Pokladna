@@ -44,3 +44,6 @@
   - [ ] **Fáze 3 (samostatný 21–24" HDMI monitor u `POKLADNA`):** bezobslužný kiosk náhled kamery/kamer (bez myši a klávesnice, bez rušení obsluhy na tabletu).
 - [ ] **Vzdálená práce na projektu z polopracovního notebooku přes `pc-obyvak`:**
   - Ponechat `pc-obyvak` (Windows Pro) jako jedinou vývojovou stanici a z notebooku se připojovat přes vestavěnou Vzdálenou plochu (`mstsc` v domácí síti), případně záložně přes prohlížeč (**Chrome Remote Desktop**), bez instalace čehokoli na pracovní NTB.
+- [ ] **Noční automatické zamykání + 2 úrovně PINu (probrat s děvčaty):**
+  - Časově omezený auto-lock mimo otevírací dobu (nastavitelný čas „od–do“ + nečinnost, např. `18:00–07:00` po `15 min` — přes den bez obtěžování, ráno 1× zadat PIN).
+  - Oddělit **Admin PIN** (*Nastavení*, *Uzávěrky* + vše ostatní) a **PIN obsluhy** (odemknutí pokladny, volitelně storno; případně víc pojmenovaných PINů pro přehled v `audit_log`).
